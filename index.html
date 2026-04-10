@@ -666,218 +666,191 @@ tbody tr:last-child td{border-bottom:none;}
 
 <script>
 /* ============================================================
-   ★ Google Apps Script 웹 앱 URL
-   → Apps Script 배포 후 아래 URL을 교체하세요
+   설정: Google Apps Script URL (배포 후 교체)
 ============================================================ */
 const GAS_URL = 'https://script.google.com/macros/s/여기에_APPS_SCRIPT_URL_붙여넣기/exec';
 
 /* ============================================================
-   ★ 로딩 오버레이
-============================================================ */
-function showLoading(msg){
-  var el=document.getElementById('gas-loading');
-  if(!el){
-    el=document.createElement('div');
-    el.id='gas-loading';
-    el.style.cssText='position:fixed;inset:0;background:rgba(102,126,234,.18);z-index:9998;display:flex;align-items:center;justify-content:center;backdrop-filter:blur(2px);';
-    el.innerHTML='<div style="background:white;border-radius:14px;padding:28px 38px;text-align:center;box-shadow:0 8px 32px rgba(0,0,0,.18)"><div style="font-size:2em;margin-bottom:10px">⏳</div><div style="font-weight:700;color:#667eea;font-size:.97em">'+(msg||'저장 중...')+'</div></div>';
-    document.body.appendChild(el);
-  } else {
-    el.querySelector('div>div:last-child').textContent=msg||'저장 중...';
-    el.style.display='flex';
-  }
-}
-function hideLoading(){ var el=document.getElementById('gas-loading'); if(el) el.style.display='none'; }
-
-/* ============================================================
-   ★ GAS 연동 여부 확인
-============================================================ */
-function isGASReady(){
-  return GAS_URL && !GAS_URL.includes('여기에_APPS_SCRIPT');
-}
-
-/* ============================================================
-   ★ 메모리 캐시 (세션 동안 유지)
+   데이터 레이어 - 메모리 캐시 + Map 인덱스
 ============================================================ */
 var _CACHE = null;
+var _IDX   = {T:{}, S:{}, SN:{}, I:{}};
+var _PTS   = {};  // 점수 캐시
 
-function getCacheSync(){
-  if(_CACHE) return _CACHE;
-  // GAS 미설정 시 localStorage 폴백
-  try {
-    var c = JSON.parse(localStorage.getItem('dp_cache'));
-    if(c) { _CACHE = c; return _CACHE; }
-  } catch(e){}
-  return null;
+function buildIndex(){
+  _IDX.T={}; _IDX.S={}; _IDX.SN={}; _IDX.I={};
+  (_CACHE.T||[]).forEach(function(t){ _IDX.T[t.id]=t; });
+  (_CACHE.S||[]).forEach(function(s){ _IDX.S[s.id]=s; _IDX.SN[s.number]=s; });
+  (_CACHE.I||[]).forEach(function(i){ _IDX.I[i.id]=i; });
+  _PTS={};
+}
+
+function gA(k){ return _CACHE ? (_CACHE[k]||[]) : []; }
+
+var _saveTimer=null, _gasBusy=false, _gasQueue=false;
+function sA(k,v){
+  if(!_CACHE) _CACHE={T:[],S:[],I:[],R:[]};
+  _CACHE[k]=v; buildIndex();
+  clearTimeout(_saveTimer);
+  _saveTimer=setTimeout(function(){
+    try{localStorage.setItem('dp_cache',JSON.stringify(_CACHE));}catch(e){}
+    if(isGASReady()) _bgSave();
+  },80);
+}
+
+function _bgSave(){
+  if(_gasBusy){_gasQueue=true;return;}
+  _gasBusy=true; _gasQueue=false;
+  fetch(GAS_URL+'?action=saveAll&data='+encodeURIComponent(JSON.stringify(_CACHE)))
+    .then(function(){_gasBusy=false;if(_gasQueue)_bgSave();})
+    .catch(function(){_gasBusy=false;});
+}
+
+function isGASReady(){
+  return !GAS_URL.includes('여기에_APPS_SCRIPT');
 }
 
 async function loadFromGAS(){
-  if(!isGASReady()) return null;
-  try {
-    showLoading('데이터 불러오는 중...');
-    var res = await fetch(GAS_URL + '?action=getAll');
-    var data = await res.json();
-    hideLoading();
-    _CACHE = data;
-    localStorage.setItem('dp_cache', JSON.stringify(_CACHE));
-    return _CACHE;
-  } catch(e){
-    hideLoading();
-    console.warn('GAS 연결 실패, 로컬 캐시 사용:', e);
-    return null;
-  }
+  if(!isGASReady()) return;
+  try{
+    var r=await fetch(GAS_URL+'?action=getAll');
+    var d=await r.json();
+    _CACHE=d; buildIndex();
+    try{localStorage.setItem('dp_cache',JSON.stringify(_CACHE));}catch(e){}
+  }catch(e){ console.warn('GAS 실패'); }
 }
 
-async function saveToGAS(){
-  if(!isGASReady() || !_CACHE) return;
-  try {
-    showLoading('저장 중...');
-    await fetch(GAS_URL + '?action=saveAll&data=' + encodeURIComponent(JSON.stringify(_CACHE)));
-    localStorage.setItem('dp_cache', JSON.stringify(_CACHE));
-    hideLoading();
-  } catch(e){
-    hideLoading();
-    toast('⚠️ 서버 저장 실패 (로컬만 저장됨)','err');
+function uid(){ return '_'+(Math.random()*1e9|0)+'_'+Date.now(); }
+
+/* ── 점수 계산 (캐시) ── */
+function calcPts(sid){
+  if(_PTS[sid]) return _PTS[sid];
+  var rw=0,pn=0,R=gA('R');
+  for(var i=0;i<R.length;i++){
+    if(R[i].sid!==sid) continue;
+    var it=_IDX.I[R[i].iid]; if(!it) continue;
+    it.points>0 ? rw+=it.points : pn+=it.points;
   }
+  _PTS[sid]={total:rw+pn,rw:rw,pn:pn};
+  return _PTS[sid];
 }
+function clearPtsCache(){ _PTS={}; }
+
+/* ── 유틸 ── */
+function toast(msg,type){
+  type=type||'ok';
+  var el=document.getElementById('toast');
+  el.textContent=msg; el.className='toast '+type+' show';
+  clearTimeout(el._t); el._t=setTimeout(function(){el.className='toast';},3000);
+}
+function showErr(msg){var e=document.getElementById('errmsg');e.textContent=msg;e.style.display='block';}
+function hideErr(){document.getElementById('errmsg').style.display='none';}
+function fmt(ts){var d=new Date(ts);return d.getFullYear()+'.'+pad(d.getMonth()+1)+'.'+pad(d.getDate());}
+function fmtD(ts){var d=new Date(ts);return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());}
+function pad(n){return String(n).padStart(2,'0');}
+function pc(p){return p>0?'pp':p<0?'pn':'pz';}
+function ps(p){return(p>0?'+':'')+p;}
+
+/* 검색 디바운스 */
+var _db={};
+function debounce(fn,key,ms){ clearTimeout(_db[key]); _db[key]=setTimeout(fn,ms||250); }
 
 /* ============================================================
-   ★ 기본 데이터 (최초 초기화용)
+   기본 데이터
 ============================================================ */
-var DEFAULT_DATA = {
-  T: [
+var DEFAULT_DATA={
+  T:[
     {id:'T001',name:'김선생',loginId:'teacher01',pw:'1234',assign:'1학년 1반'},
     {id:'T002',name:'이선생',loginId:'teacher02',pw:'1234',assign:'2학년 3반'}
   ],
-  S: [
+  S:[
     {id:'S001',name:'홍길동',number:'10101',pw:'1234',grade:1,cls:1},
     {id:'S002',name:'김철수',number:'10102',pw:'1234',grade:1,cls:1},
     {id:'S003',name:'이영희',number:'10201',pw:'1234',grade:1,cls:2},
     {id:'S004',name:'박지민',number:'20101',pw:'1234',grade:2,cls:1},
     {id:'S005',name:'최수진',number:'30101',pw:'1234',grade:3,cls:1}
   ],
-  I: [
-    {id:'IR1',category:'상점',name:'모범적인 학교생활',     points:3},
+  I:[
+    {id:'IR1',category:'상점',name:'모범적인 학교생활',points:3},
     {id:'IR2',category:'상점',name:'타인 배려 및 봉사 정신',points:3},
-    {id:'IR3',category:'상점',name:'학교 주요 행사 참여',   points:3},
-    {id:'IR4',category:'상점',name:'선행',                  points:3},
-    {id:'IR5',category:'상점',name:'학습 태도 우수',        points:3},
-    {id:'IR6',category:'상점',name:'과제 완벽 제출',        points:2},
-    {id:'IR7',category:'상점',name:'교내 대회 입상',        points:5},
-    {id:'IR8',category:'상점',name:'봉사활동 참여',         points:5},
-    {id:'IR9',category:'상점',name:'학급 청소 우수',        points:2},
-    {id:'IP1',category:'벌점',name:'지각',                  points:-2},
-    {id:'IP2',category:'벌점',name:'무단결석',              points:-5},
-    {id:'IP3',category:'벌점',name:'수업 중 휴대폰 사용',   points:-3},
-    {id:'IP4',category:'벌점',name:'과제 미제출',           points:-2},
-    {id:'IP5',category:'벌점',name:'수업 방해',             points:-3},
-    {id:'IP6',category:'벌점',name:'용의 불량',             points:-2},
-    {id:'IP7',category:'벌점',name:'교칙 위반',             points:-5},
-    {id:'IP8',category:'벌점',name:'폭력·괴롭힘',          points:-10},
-    {id:'IP9',category:'벌점',name:'부정행위',              points:-10}
+    {id:'IR3',category:'상점',name:'학교 주요 행사 참여',points:3},
+    {id:'IR4',category:'상점',name:'선행',points:3},
+    {id:'IR5',category:'상점',name:'학습 태도 우수',points:3},
+    {id:'IR6',category:'상점',name:'과제 완벽 제출',points:2},
+    {id:'IR7',category:'상점',name:'교내 대회 입상',points:5},
+    {id:'IR8',category:'상점',name:'봉사활동 참여',points:5},
+    {id:'IR9',category:'상점',name:'학급 청소 우수',points:2},
+    {id:'IP1',category:'벌점',name:'지각',points:-2},
+    {id:'IP2',category:'벌점',name:'무단결석',points:-5},
+    {id:'IP3',category:'벌점',name:'수업 중 휴대폰 사용',points:-3},
+    {id:'IP4',category:'벌점',name:'과제 미제출',points:-2},
+    {id:'IP5',category:'벌점',name:'수업 방해',points:-3},
+    {id:'IP6',category:'벌점',name:'용의 불량',points:-2},
+    {id:'IP7',category:'벌점',name:'교칙 위반',points:-5},
+    {id:'IP8',category:'벌점',name:'폭력·괴롭힘',points:-10},
+    {id:'IP9',category:'벌점',name:'부정행위',points:-10}
   ],
-  R: []
+  R:[]
 };
 
 /* ============================================================
-   초기화
+   초기화 - 페이지 로드 시 즉시 실행
 ============================================================ */
 (function INIT(){
-  // 기존 dp/sms 키 정리
-  Object.keys(localStorage).forEach(k=>{
-    if(k.startsWith('dp')||k.startsWith('sms')) localStorage.removeItem(k);
-  });
-  // 캐시가 없으면 기본 데이터로 초기화
-  if(!localStorage.getItem('dp_cache')){
-    _CACHE = JSON.parse(JSON.stringify(DEFAULT_DATA));
-    localStorage.setItem('dp_cache', JSON.stringify(_CACHE));
+  // 구버전 키 정리
+  ['T','S','I','R'].forEach(function(k){ localStorage.removeItem(k); });
+  // dp_cache 로드
+  var stored=null;
+  try{ stored=JSON.parse(localStorage.getItem('dp_cache')); }catch(e){}
+  if(stored && stored.T && stored.S){
+    _CACHE=stored;
+  } else {
+    _CACHE=JSON.parse(JSON.stringify(DEFAULT_DATA));
+    localStorage.setItem('dp_cache',JSON.stringify(_CACHE));
   }
+  buildIndex(); // 인덱스 빌드
+  // GAS 연동 시 백그라운드 데이터 갱신
+  if(isGASReady()) loadFromGAS();
 })();
 
-/* ── 스토리지 헬퍼 (동기 - 캐시 기반) ── */
-function gA(k){
-  var c = getCacheSync() || DEFAULT_DATA;
-  try{ return JSON.parse(JSON.stringify(c[k]||[])); }catch(e){ return []; }
-}
-function sA(k,v){
-  if(!_CACHE) _CACHE=getCacheSync()||JSON.parse(JSON.stringify(DEFAULT_DATA));
-  _CACHE[k]=v;
-  buildIndex();
-  clearTimeout(_saveTimer);
-  _saveTimer=setTimeout(function(){
-    try{localStorage.setItem('dp_cache',JSON.stringify(_CACHE));}catch(e){}
-    if(isGASReady()) _bgSaveGAS();
-  },80);
-}
-function uid(){ return '_'+(Math.random()*1e9|0)+'_'+Date.now(); }
-/* 검색 디바운스 - 입력 중 과도한 렌더링 방지 */
-var _dbTimers={};
-function debounce(fn,key,ms){
-  clearTimeout(_dbTimers[key]);
-  _dbTimers[key]=setTimeout(fn, ms||250);
-}
-
-async function refreshFromGAS(){
-  if(!isGASReady()) return;
-  var fresh=await loadFromGAS();
-  if(fresh) _CACHE=fresh;
-}
-
-/* ── 유틸 ── */
-function toast(msg,type='ok'){
-  var el=document.getElementById('toast');
-  el.textContent=msg; el.className='toast '+type+' show';
-  clearTimeout(el._t); el._t=setTimeout(()=>el.className='toast',3000);
-}
-function showErr(msg){var e=document.getElementById('errmsg');e.textContent=msg;e.style.display='block';}
-function hideErr(){document.getElementById('errmsg').style.display='none';}
-function fmt(ts){var d=new Date(ts);return d.getFullYear()+'.'+String(d.getMonth()+1).padStart(2,'0')+'.'+String(d.getDate()).padStart(2,'0');}
-function fmtD(ts){var d=new Date(ts);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
-/* calcPts: Map 인덱스 사용으로 O(1) 조회 */
-var _ptsCache={};
-function calcPts(sid){
-  if(_ptsCache[sid]) return _ptsCache[sid];
-  var R=gA('R'),rw=0,pn=0;
-  for(var i=0;i<R.length;i++){
-    if(R[i].sid!==sid) continue;
-    var it=_IDX.I[R[i].iid]; if(!it) continue;
-    if(it.points>0) rw+=it.points; else pn+=it.points;
+/* ============================================================
+   로딩 표시 (GAS 전용)
+============================================================ */
+function showLoading(msg){
+  var el=document.getElementById('gas-loading');
+  if(!el){
+    el=document.createElement('div'); el.id='gas-loading';
+    el.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.2);z-index:9998;display:flex;align-items:center;justify-content:center;';
+    el.innerHTML='<div style="background:white;border-radius:12px;padding:20px 30px;text-align:center"><div style="font-size:1.6em">⏳</div><div style="font-weight:700;color:#667eea;margin-top:6px">'+(msg||'로딩 중...')+'</div></div>';
+    document.body.appendChild(el);
+  } else {
+    el.querySelector('div div:last-child').textContent=msg||'로딩 중...';
+    el.style.display='flex';
   }
-  _ptsCache[sid]={total:rw+pn,rw,pn};
-  return _ptsCache[sid];
 }
-function clearPtsCache(){ _ptsCache={}; }
-function pc(p){return p>0?'pp':p<0?'pn':'pz';}
-function ps(p){return(p>0?'+':'')+p;}
+function hideLoading(){ var el=document.getElementById('gas-loading'); if(el) el.style.display='none'; }
 
 /* ============================================================
-   ★ 햄버거 메뉴
+   햄버거 메뉴
 ============================================================ */
 function toggleSidebar(){
   var sb=document.getElementById('sidebar');
-  var ov=document.getElementById('overlay');
-  var hb=document.getElementById('ham-btn');
   var isOpen=sb.classList.contains('open');
-  if(isOpen){ closeSidebar(); }
+  if(isOpen) closeSidebar();
   else {
     sb.classList.add('open');
-    ov.classList.add('show');
-    hb.classList.add('open');
-    document.body.style.overflow='hidden'; // 스크롤 방지
+    document.getElementById('overlay').classList.add('show');
+    document.getElementById('ham-btn').classList.add('open');
+    document.body.style.overflow='hidden';
   }
 }
-
 function closeSidebar(){
   document.getElementById('sidebar').classList.remove('open');
   document.getElementById('overlay').classList.remove('show');
   document.getElementById('ham-btn').classList.remove('open');
   document.body.style.overflow='';
 }
-
-/* ── ESC키로 닫기 ── */
-document.addEventListener('keydown',function(e){
-  if(e.key==='Escape') closeSidebar();
-});
+document.addEventListener('keydown',function(e){ if(e.key==='Escape') closeSidebar(); });
 
 /* ============================================================
    로그인
@@ -886,7 +859,7 @@ var ROLE='admin', CU=null;
 
 function setRole(r){
   ROLE=r;
-  document.querySelectorAll('.rtab').forEach(b=>b.classList.remove('on'));
+  document.querySelectorAll('.rtab').forEach(function(b){b.classList.remove('on');});
   document.getElementById('tab-'+r).classList.add('on');
   hideErr();
   document.getElementById('inp-id').value='';
@@ -895,13 +868,11 @@ function setRole(r){
   document.getElementById('idlbl').textContent=L[r];
 }
 
-async function doLogin(){
+function doLogin(){
   hideErr();
   var id=document.getElementById('inp-id').value.trim();
   var pw=document.getElementById('inp-pw').value.trim();
   if(!id||!pw){showErr('아이디와 비밀번호를 입력하세요');return;}
-  // GAS: 로그인은 로컬 캐시로 즉시 처리, 백그라운드에서 갱신
-  if(isGASReady()) refreshFromGAS(); // 비동기, 기다리지 않음
 
   if(ROLE==='admin'){
     if(id==='admin'&&pw==='admin1234'){CU={role:'admin',name:'관리자'};enterApp();}
@@ -909,7 +880,7 @@ async function doLogin(){
     return;
   }
   if(ROLE==='teacher'){
-    var list=gA('T'), found=null;
+    var list=gA('T'),found=null;
     for(var i=0;i<list.length;i++){
       if(String(list[i].loginId)===id&&String(list[i].pw)===pw){found=list[i];break;}
     }
@@ -918,7 +889,7 @@ async function doLogin(){
     return;
   }
   if(ROLE==='student'){
-    var list=gA('S'), found=null;
+    var list=gA('S'),found=null;
     for(var i=0;i<list.length;i++){
       if(String(list[i].number)===id&&String(list[i].pw)===pw){found=list[i];break;}
     }
@@ -959,40 +930,37 @@ function enterApp(){
 ============================================================ */
 var MENUS={
   admin:[
-    {id:'adash', ic:'📊',txt:'대시보드'},
-    {id:'astat', ic:'📈',txt:'통계 그래프'},
-    {id:'astu',  ic:'👥',txt:'학생 현황'},
-    {id:'apw',   ic:'🔑',txt:'비밀번호 관리'},
-    {id:'atch',  ic:'👩‍🏫',txt:'교사 관리'},
-    {id:'aacc',  ic:'🎒',txt:'학생 계정'},
-    {id:'aitem', ic:'⚙️',txt:'항목 관리'},
-    {id:'aexcel',ic:'📊',txt:'내보내기/백업'},
+    {id:'adash',ic:'📊',txt:'대시보드'},
+    {id:'astat',ic:'📈',txt:'통계 그래프'},
+    {id:'astu', ic:'👥',txt:'학생 현황'},
+    {id:'apw',  ic:'🔑',txt:'비밀번호 관리'},
+    {id:'atch', ic:'👩‍🏫',txt:'교사 관리'},
+    {id:'aacc', ic:'🎒',txt:'학생 계정'},
+    {id:'aitem',ic:'⚙️',txt:'항목 관리'},
+    {id:'aexcel',ic:'📊',txt:'내보내기/백업'}
   ],
   teacher:[
     {id:'taward',ic:'🏆',txt:'상벌점 부여'},
-    {id:'tlog',  ic:'📋',txt:'내 기록 조회'},
+    {id:'tlog',  ic:'📋',txt:'내 기록 조회'}
   ],
   student:[
-    {id:'smy',ic:'🏅',txt:'내 상벌점'},
+    {id:'smy',ic:'🏅',txt:'내 상벌점'}
   ]
 };
 
 function buildMenu(){
   var ul=document.getElementById('smenu'); ul.innerHTML='';
-  (MENUS[CU.role]||[]).forEach(m=>{
-    ul.innerHTML+=`<li><a href="#" id="mn-${m.id}" onclick="go('${m.id}');return false;"><span class="ic">${m.ic}</span>${m.txt}</a></li>`;
+  (MENUS[CU.role]||[]).forEach(function(m){
+    ul.innerHTML+='<li><a href="#" id="mn-'+m.id+'" onclick="go(\''+m.id+'\');return false;"><span class="ic">'+m.ic+'</span>'+m.txt+'</a></li>';
   });
 }
 
 function go(id){
-  document.querySelectorAll('.pg').forEach(p=>p.classList.remove('on'));
-  document.querySelectorAll('.smenu a').forEach(a=>a.classList.remove('on'));
+  document.querySelectorAll('.pg').forEach(function(p){p.classList.remove('on');});
+  document.querySelectorAll('.smenu a').forEach(function(a){a.classList.remove('on');});
   var pg=document.getElementById('pg-'+id); if(pg) pg.classList.add('on');
   var mn=document.getElementById('mn-'+id); if(mn) mn.classList.add('on');
-
-  /* 모바일에서 메뉴 선택 후 자동으로 닫기 */
   if(window.innerWidth<=820) closeSidebar();
-
   var fn={
     adash:renderADash,astat:buildCharts,astu:renderAStu,
     apw:renderPW,atch:renderATch,aacc:renderAAcc,
@@ -1008,13 +976,14 @@ function go(id){
 function renderADash(){
   clearPtsCache();
   var S=gA('S'),R=gA('R'),T=gA('T');
-  var p=S.map(function(s){ return calcPts(s.id).total; });
-  document.getElementById('adm-stat').innerHTML=`
-    <div class="sc pu" data-e="👥"><span class="sc-n">${S.length}</span><div class="sc-l">전체 학생</div></div>
-    <div class="sc gr" data-e="⭐"><span class="sc-n">${p.filter(v=>v>0).length}</span><div class="sc-l">상점 보유</div></div>
-    <div class="sc re" data-e="⚠️"><span class="sc-n">${p.filter(v=>v<=-10).length}</span><div class="sc-l">주의(−10↓)</div></div>
-    <div class="sc or" data-e="📋"><span class="sc-n">${R.length}</span><div class="sc-l">전체 기록</div></div>
-    <div class="sc bl" data-e="👩‍🏫"><span class="sc-n">${T.length}</span><div class="sc-l">교사 수</div></div>`;
+  var pos=0,warn=0;
+  S.forEach(function(s){var t=calcPts(s.id).total;if(t>0)pos++;if(t<=-10)warn++;});
+  document.getElementById('adm-stat').innerHTML=
+    '<div class="sc pu" data-e="👥"><span class="sc-n">'+S.length+'</span><div class="sc-l">전체 학생</div></div>'+
+    '<div class="sc gr" data-e="⭐"><span class="sc-n">'+pos+'</span><div class="sc-l">상점 보유</div></div>'+
+    '<div class="sc re" data-e="⚠️"><span class="sc-n">'+warn+'</span><div class="sc-l">주의(−10↓)</div></div>'+
+    '<div class="sc or" data-e="📋"><span class="sc-n">'+R.length+'</span><div class="sc-l">전체 기록</div></div>'+
+    '<div class="sc bl" data-e="👩‍🏫"><span class="sc-n">'+T.length+'</span><div class="sc-l">교사 수</div></div>';
   renderALog();
 }
 
@@ -1025,94 +994,83 @@ function renderALog(){
   var gr=document.getElementById('f-gr')?.value||'';
   var sd=document.getElementById('f-sd')?.value||'';
   var ed=document.getElementById('f-ed')?.value||'';
-  // T를 Map으로
   var TM={}; T.forEach(function(t){TM[t.id]=t;});
-  var rows=[...R].reverse().filter(function(r){
+  var rows=[].concat(R).reverse().filter(function(r){
     var s=_IDX.S[r.sid],it=_IDX.I[r.iid];
-    if(!s||!it)return false;
-    if(cat&&it.category!==cat)return false;
-    if(gr&&String(s.grade)!==gr)return false;
-    if(sd&&fmtD(r.ts)<sd)return false;
-    if(ed&&fmtD(r.ts)>ed)return false;
-    if(kw){var tc=TM[r.tid];if(!(s.name.includes(kw)||s.number.includes(kw)||(tc?.name||'').includes(kw)))return false;}
+    if(!s||!it) return false;
+    if(cat&&it.category!==cat) return false;
+    if(gr&&String(s.grade)!==gr) return false;
+    if(sd&&fmtD(r.ts)<sd) return false;
+    if(ed&&fmtD(r.ts)>ed) return false;
+    if(kw){var tc=TM[r.tid];if(!(s.name.includes(kw)||s.number.includes(kw)||(tc&&tc.name||'').includes(kw)))return false;}
     return true;
   });
   var tb=document.getElementById('alog-body');
   if(!rows.length){tb.innerHTML='<tr><td colspan="10" class="nd">기록 없음</td></tr>';return;}
-  var html='';
-  for(var i=0;i<rows.length;i++){
-    var r=rows[i],s=_IDX.S[r.sid],it=_IDX.I[r.iid],tc=TM[r.tid];
+  var h='';
+  rows.forEach(function(r){
+    var s=_IDX.S[r.sid],it=_IDX.I[r.iid],tc=TM[r.tid];
     var bdg=it.category==='상점'?'<span class="bdg bdg-r">상점</span>':'<span class="bdg bdg-p">벌점</span>';
-    html+='<tr class="'+(it.points>0?'rp':'rn')+'">'
+    h+='<tr class="'+(it.points>0?'rp':'rn')+'">'
       +'<td>'+fmt(r.ts)+'</td><td><b>'+s.name+'</b></td><td>'+s.number+'</td>'
       +'<td>'+s.grade+'학년 '+s.cls+'반</td><td>'+it.name+'</td><td>'+bdg+'</td>'
       +'<td class="'+pc(it.points)+'">'+ps(it.points)+'</td><td>'+(r.reason||'-')+'</td>'
-      +'<td><span class="bdg bdg-t">'+(tc?.name||'?')+'</span></td>'
-      +'<td><button class="btn b-del bsm" onclick="askDel('R',''+r.id+'','이 기록을 삭제할까요?')">🗑️</button></td>'
+      +'<td><span class="bdg bdg-t">'+((tc&&tc.name)||'?')+'</span></td>'
+      +'<td><button class="btn b-del bsm" onclick="askDel(\'R\',\''+r.id+'\',\'이 기록을 삭제할까요?\')">🗑️</button></td>'
       +'</tr>';
-  }
-  tb.innerHTML=html;
+  });
+  tb.innerHTML=h;
 }
 
 function renderAStu(){
   var S=gA('S'),R=gA('R');
   var kw=(document.getElementById('as-kw')?.value||'').toLowerCase();
   var gr=document.getElementById('as-gr')?.value||'';
-  // 학생별 기록 수 미리 집계
-  var cntMap={}; R.forEach(function(r){ cntMap[r.sid]=(cntMap[r.sid]||0)+1; });
+  var cntMap={}; R.forEach(function(r){cntMap[r.sid]=(cntMap[r.sid]||0)+1;});
   var list=S.filter(function(s){
-    if(gr&&String(s.grade)!==gr)return false;
-    if(kw&&!s.name.toLowerCase().includes(kw)&&!s.number.includes(kw))return false;
+    if(gr&&String(s.grade)!==gr) return false;
+    if(kw&&!s.name.toLowerCase().includes(kw)&&!s.number.includes(kw)) return false;
     return true;
-  }).sort(function(a,b){ return a.grade-b.grade||a.cls-b.cls||a.name.localeCompare(b.name); });
+  }).sort(function(a,b){return a.grade-b.grade||a.cls-b.cls||a.name.localeCompare(b.name);});
   var tb=document.getElementById('astu-body');
   if(!list.length){tb.innerHTML='<tr><td colspan="9" class="nd">학생 없음</td></tr>';return;}
-  var html='';
-  for(var i=0;i<list.length;i++){
-    var s=list[i],p=calcPts(s.id),cnt=cntMap[s.id]||0;
+  var h='';
+  list.forEach(function(s){
+    var p=calcPts(s.id),cnt=cntMap[s.id]||0;
     var st=p.total>=15?'<span style="color:#2e7d32;font-weight:700">⭐ 우수</span>':p.total<=-10?'<span style="color:#c62828;font-weight:700">⚠️ 주의</span>':'<span style="color:#777">✅ 보통</span>';
-    html+='<tr class="'+(p.total>0?'rp':p.total<0?'rn':'')+'">'
+    h+='<tr class="'+(p.total>0?'rp':p.total<0?'rn':'')+'">'
       +'<td>'+s.grade+'</td><td>'+s.cls+'</td><td><b>'+s.name+'</b></td><td>'+s.number+'</td>'
       +'<td class="'+pc(p.total)+'">'+ps(p.total)+'</td>'
       +'<td class="pp">+'+p.rw+'</td><td class="pn">'+p.pn+'</td>'
       +'<td>'+cnt+'</td><td>'+st+'</td></tr>';
-  }
-  tb.innerHTML=html;
+  });
+  tb.innerHTML=h;
 }
 
 /* ── 비밀번호 관리 ── */
 function renderPW(){
   var T=gA('T');
-  document.getElementById('pw-tch').innerHTML=T.length?T.map(t=>`<tr>
-    <td><b>${t.name}</b></td><td>${t.loginId}</td><td>${t.assign||'-'}</td>
-    <td><input class="pw-inp" type="text" id="tpw-${t.id}" placeholder="새 비밀번호"></td>
-    <td><button class="btn b-warn bsm" onclick="changePW('T','${t.id}')">🔑 변경</button></td>
-  </tr>`).join(''):'<tr><td colspan="5" class="nd">교사 없음</td></tr>';
-
+  document.getElementById('pw-tch').innerHTML=T.length?T.map(function(t){return '<tr><td><b>'+t.name+'</b></td><td>'+t.loginId+'</td><td>'+(t.assign||'-')+'</td><td><input class="pw-inp" type="text" id="tpw-'+t.id+'" placeholder="새 비밀번호"></td><td><button class="btn b-warn bsm" onclick="changePW(\'T\',\''+t.id+'\')">🔑 변경</button></td></tr>';}).join(''):'<tr><td colspan="5" class="nd">교사 없음</td></tr>';
   var kw=(document.getElementById('pw-kw')?.value||'').toLowerCase();
   var gr=document.getElementById('pw-gr')?.value||'';
-  var S=gA('S').filter(s=>{
-    if(gr&&String(s.grade)!==gr)return false;
-    if(kw&&!s.name.toLowerCase().includes(kw)&&!s.number.includes(kw))return false;
+  var S=gA('S').filter(function(s){
+    if(gr&&String(s.grade)!==gr) return false;
+    if(kw&&!s.name.toLowerCase().includes(kw)&&!s.number.includes(kw)) return false;
     return true;
-  }).sort((a,b)=>a.grade-b.grade||a.cls-b.cls||a.name.localeCompare(b.name));
-  document.getElementById('pw-stu').innerHTML=S.length?S.map(s=>`<tr>
-    <td>${s.grade}</td><td>${s.cls}</td><td><b>${s.name}</b></td><td>${s.number}</td>
-    <td><input class="pw-inp" type="text" id="spw-${s.id}" placeholder="새 비밀번호"></td>
-    <td><button class="btn b-warn bsm" onclick="changePW('S','${s.id}')">🔑 변경</button></td>
-  </tr>`).join(''):'<tr><td colspan="6" class="nd">학생 없음</td></tr>';
+  }).sort(function(a,b){return a.grade-b.grade||a.cls-b.cls||a.name.localeCompare(b.name);});
+  document.getElementById('pw-stu').innerHTML=S.length?S.map(function(s){return '<tr><td>'+s.grade+'</td><td>'+s.cls+'</td><td><b>'+s.name+'</b></td><td>'+s.number+'</td><td><input class="pw-inp" type="text" id="spw-'+s.id+'" placeholder="새 비밀번호"></td><td><button class="btn b-warn bsm" onclick="changePW(\'S\',\''+s.id+'\')">🔑 변경</button></td></tr>';}).join(''):'<tr><td colspan="6" class="nd">학생 없음</td></tr>';
 }
 
 function changePW(type,id){
   var inp=document.getElementById((type==='T'?'tpw-':'spw-')+id);
-  var newPw=inp?.value.trim();
+  var newPw=inp&&inp.value.trim();
   if(!newPw){toast('새 비밀번호를 입력하세요','err');return;}
   if(type==='T'){
-    var list=gA('T'),idx=list.findIndex(t=>t.id===id);
+    var list=gA('T'),idx=list.findIndex(function(t){return t.id===id;});
     if(idx<0)return; list[idx].pw=newPw; sA('T',list);
     toast('✅ '+list[idx].name+' 선생님 비밀번호 변경 완료');
   } else {
-    var list=gA('S'),idx=list.findIndex(s=>s.id===id);
+    var list=gA('S'),idx=list.findIndex(function(s){return s.id===id;});
     if(idx<0)return; list[idx].pw=newPw; sA('S',list);
     toast('✅ '+list[idx].name+' 학생 비밀번호 변경 완료');
   }
@@ -1127,19 +1085,18 @@ function addTeacher(){
   var assign=document.getElementById('nt-as').value.trim();
   if(!name||!loginId||!pw){toast('이름·아이디·비밀번호 필수','err');return;}
   var T=gA('T');
-  if(T.find(t=>t.loginId===loginId)){toast('이미 사용 중인 아이디','err');return;}
-  T.push({id:uid(),name,loginId,pw,assign}); sA('T',T);
-  ['nt-name','nt-id','nt-pw','nt-as'].forEach(i=>document.getElementById(i).value='');
+  if(T.find(function(t){return t.loginId===loginId;})){toast('이미 사용 중인 아이디','err');return;}
+  T.push({id:uid(),name:name,loginId:loginId,pw:pw,assign:assign}); sA('T',T);
+  ['nt-name','nt-id','nt-pw','nt-as'].forEach(function(i){document.getElementById(i).value='';});
   toast('✅ '+name+' 선생님 등록 완료'); renderATch();
 }
 function renderATch(){
   var T=gA('T'),R=gA('R');
   var tb=document.getElementById('atch-body');
   if(!T.length){tb.innerHTML='<tr><td colspan="5" class="nd">교사 없음</td></tr>';return;}
-  tb.innerHTML=T.map(t=>{
-    var cnt=R.filter(r=>r.tid===t.id).length;
-    return`<tr><td><b>${t.name}</b></td><td>${t.loginId}</td><td>${t.assign||'-'}</td><td>${cnt}건</td>
-      <td><button class="btn b-del bsm" onclick="askDel('T','${t.id}','${t.name} 선생님을 삭제할까요?')">🗑️</button></td></tr>`;
+  tb.innerHTML=T.map(function(t){
+    var cnt=R.filter(function(r){return r.tid===t.id;}).length;
+    return '<tr><td><b>'+t.name+'</b></td><td>'+t.loginId+'</td><td>'+(t.assign||'-')+'</td><td>'+cnt+'건</td><td><button class="btn b-del bsm" onclick="askDel(\'T\',\''+t.id+'\',\''+t.name+' 선생님을 삭제할까요?\')">🗑️</button></td></tr>';
   }).join('');
 }
 
@@ -1152,20 +1109,18 @@ function addStudent(){
   var cls=parseInt(document.getElementById('ns-cl').value);
   if(!name||!num||!pw||!grade||!cls){toast('모든 항목 입력하세요','err');return;}
   var S=gA('S');
-  if(S.find(s=>s.number===num)){toast('이미 존재하는 학번','err');return;}
-  S.push({id:uid(),name,number:num,pw,grade,cls}); sA('S',S);
-  ['ns-name','ns-num','ns-pw','ns-gr','ns-cl'].forEach(i=>document.getElementById(i).value='');
+  if(S.find(function(s){return s.number===num;})){toast('이미 존재하는 학번','err');return;}
+  S.push({id:uid(),name:name,number:num,pw:pw,grade:grade,cls:cls}); sA('S',S);
+  ['ns-name','ns-num','ns-pw','ns-gr','ns-cl'].forEach(function(i){document.getElementById(i).value='';});
   toast('✅ '+name+' 학생 등록 완료'); renderAAcc();
 }
 function renderAAcc(){
-  var S=gA('S').sort((a,b)=>a.grade-b.grade||a.cls-b.cls||a.name.localeCompare(b.name));
+  var S=gA('S').sort(function(a,b){return a.grade-b.grade||a.cls-b.cls||a.name.localeCompare(b.name);});
   var tb=document.getElementById('aacc-body');
   if(!S.length){tb.innerHTML='<tr><td colspan="6" class="nd">학생 없음</td></tr>';return;}
-  tb.innerHTML=S.map(s=>{
+  tb.innerHTML=S.map(function(s){
     var p=calcPts(s.id);
-    return`<tr><td>${s.grade}</td><td>${s.cls}</td><td><b>${s.name}</b></td><td>${s.number}</td>
-      <td class="${pc(p.total)}">${ps(p.total)}</td>
-      <td><button class="btn b-del bsm" onclick="askDel('S','${s.id}','${s.name} 학생을 삭제할까요?')">🗑️</button></td></tr>`;
+    return '<tr><td>'+s.grade+'</td><td>'+s.cls+'</td><td><b>'+s.name+'</b></td><td>'+s.number+'</td><td class="'+pc(p.total)+'">'+ps(p.total)+'</td><td><button class="btn b-del bsm" onclick="askDel(\'S\',\''+s.id+'\',\''+s.name+' 학생을 삭제할까요?\')">🗑️</button></td></tr>';
   }).join('');
 }
 
@@ -1175,7 +1130,7 @@ function addItem(){
   var name=document.getElementById('ni-name').value.trim();
   var pts=parseInt(document.getElementById('ni-pts').value);
   if(!name||isNaN(pts)){toast('항목명·점수 입력하세요','err');return;}
-  var I=gA('I'); I.push({id:uid(),category:cat,name,points:pts}); sA('I',I);
+  var I=gA('I'); I.push({id:uid(),category:cat,name:name,points:pts}); sA('I',I);
   document.getElementById('ni-name').value=''; document.getElementById('ni-pts').value='';
   toast('✅ 항목 추가 완료'); renderAItem();
 }
@@ -1184,81 +1139,74 @@ function renderAItem(){
   ['r','p'].forEach(function(t){
     var cat=t==='r'?'상점':'벌점';
     var el=document.getElementById(t+'list');
-    var list=I.filter(i=>i.category===cat);
+    var list=I.filter(function(i){return i.category===cat;});
     if(!list.length){el.innerHTML='<p class="nd" style="padding:8px 0">없음</p>';return;}
-    el.innerHTML=list.map(i=>`<div class="ir">
-      <span class="ir-n">${i.name}</span>
-      <span class="ir-p ${i.points>0?'pp':'pn'}">${ps(i.points)}점</span>
-      <button class="btn b-del bsm" onclick="askDel('I','${i.id}','이 항목을 삭제할까요?')">🗑️</button>
-    </div>`).join('');
+    el.innerHTML=list.map(function(i){return '<div class="ir"><span class="ir-n">'+i.name+'</span><span class="ir-p '+(i.points>0?'pp':'pn')+'">'+ps(i.points)+'점</span><button class="btn b-del bsm" onclick="askDel(\'I\',\''+i.id+'\',\'이 항목을 삭제할까요?\')">🗑️</button></div>';}).join('');
   });
 }
 
 /* ── 통계 그래프 ── */
 var CH={};
-function killCharts(){Object.values(CH).forEach(c=>{try{c.destroy();}catch(e){}});CH={};}
+function killCharts(){Object.values(CH).forEach(function(c){try{c.destroy();}catch(e){}});CH={};}
 function buildCharts(){
   killCharts();
   var gr=document.getElementById('sg-gr')?.value||'';
   var day=parseInt(document.getElementById('sg-day')?.value||'30');
   var now=Date.now(),cut=day>0?now-(day*86400000):0;
-  var R=gA('R'),I=gA('I'),S=gA('S');
-  var filtered=R.filter(r=>{
+  var R=gA('R'),S=gA('S');
+  var filtered=R.filter(function(r){
     if(r.ts<cut)return false;
-    var s=S.find(x=>x.id===r.sid);
-    return s&&(!gr||String(s.grade)===gr);
+    var s=_IDX.S[r.sid]; return s&&(!gr||String(s.grade)===gr);
   });
   var dm={};
-  filtered.forEach(r=>{
-    var d=fmtD(r.ts),it=I.find(i=>i.id===r.iid);if(!it)return;
+  filtered.forEach(function(r){
+    var d=fmtD(r.ts),it=_IDX.I[r.iid]; if(!it)return;
     if(!dm[d])dm[d]={rw:0,pn:0};
-    if(it.points>0)dm[d].rw+=it.points;else dm[d].pn+=Math.abs(it.points);
+    if(it.points>0)dm[d].rw+=it.points; else dm[d].pn+=Math.abs(it.points);
   });
   var dates=Object.keys(dm).sort();
   CH.date=new Chart(document.getElementById('ch-date').getContext('2d'),{type:'line',
     data:{labels:dates,datasets:[
-      {label:'상점',data:dates.map(d=>dm[d].rw),borderColor:'#43a047',backgroundColor:'rgba(67,160,71,.1)',tension:.4,fill:true},
-      {label:'벌점',data:dates.map(d=>dm[d].pn),borderColor:'#e53935',backgroundColor:'rgba(229,57,53,.1)',tension:.4,fill:true}
-    ]},
-    options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{position:'top'}},scales:{y:{beginAtZero:true}}}
+      {label:'상점',data:dates.map(function(d){return dm[d].rw;}),borderColor:'#43a047',backgroundColor:'rgba(67,160,71,.1)',tension:.4,fill:true},
+      {label:'벌점',data:dates.map(function(d){return dm[d].pn;}),borderColor:'#e53935',backgroundColor:'rgba(229,57,53,.1)',tension:.4,fill:true}
+    ]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{position:'top'}},scales:{y:{beginAtZero:true}}}
   });
-  var allS=S.filter(s=>!gr||String(s.grade)===gr),cm={};
-  allS.forEach(s=>{var key=(gr?'':s.grade+'학년 ')+s.cls+'반';if(!cm[key])cm[key]=0;cm[key]+=calcPts(s.id).total;});
+  var allS=S.filter(function(s){return !gr||String(s.grade)===gr;}),cm={};
+  allS.forEach(function(s){var key=(gr?'':s.grade+'학년 ')+s.cls+'반';if(!cm[key])cm[key]=0;cm[key]+=calcPts(s.id).total;});
   var clbls=Object.keys(cm).sort();
   CH.cls=new Chart(document.getElementById('ch-cls').getContext('2d'),{type:'bar',
-    data:{labels:clbls,datasets:[{label:'누적',data:clbls.map(k=>cm[k]),
-      backgroundColor:clbls.map(k=>cm[k]>=0?'rgba(67,160,71,.7)':'rgba(229,57,53,.7)'),borderRadius:6}]},
+    data:{labels:clbls,datasets:[{label:'누적',data:clbls.map(function(k){return cm[k];}),backgroundColor:clbls.map(function(k){return cm[k]>=0?'rgba(67,160,71,.7)':'rgba(229,57,53,.7)';}),borderRadius:6}]},
     options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},scales:{y:{beginAtZero:false}}}
   });
   var trw=0,tpn=0;
-  filtered.forEach(r=>{var it=I.find(i=>i.id===r.iid);if(!it)return;it.points>0?trw+=it.points:tpn+=Math.abs(it.points);});
+  filtered.forEach(function(r){var it=_IDX.I[r.iid];if(!it)return;it.points>0?trw+=it.points:tpn+=Math.abs(it.points);});
   CH.ratio=new Chart(document.getElementById('ch-ratio').getContext('2d'),{type:'doughnut',
     data:{labels:['상점','벌점'],datasets:[{data:[trw,tpn],backgroundColor:['rgba(67,160,71,.8)','rgba(229,57,53,.8)'],borderWidth:0}]},
     options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{position:'bottom'}}}
   });
-  var ranked=allS.map(s=>({name:s.name,total:calcPts(s.id).total})).sort((a,b)=>b.total-a.total).slice(0,10);
+  var ranked=allS.map(function(s){return {name:s.name,total:calcPts(s.id).total};}).sort(function(a,b){return b.total-a.total;}).slice(0,10);
   CH.top=new Chart(document.getElementById('ch-top').getContext('2d'),{type:'bar',
-    data:{labels:ranked.map(s=>s.name),datasets:[{label:'점수',data:ranked.map(s=>s.total),
-      backgroundColor:ranked.map(s=>s.total>=0?'rgba(102,126,234,.8)':'rgba(229,57,53,.8)'),borderRadius:6}]},
+    data:{labels:ranked.map(function(s){return s.name;}),datasets:[{label:'점수',data:ranked.map(function(s){return s.total;}),backgroundColor:ranked.map(function(s){return s.total>=0?'rgba(102,126,234,.8)':'rgba(229,57,53,.8)';}),borderRadius:6}]},
     options:{indexAxis:'y',responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}}}
   });
 }
 
-/* ── 엑셀 내보내기 ── */
+/* ── 내보내기 ── */
 function exportData(type){
   if(type==='records'){
-    var R=gA('R'),I=gA('I'),S=gA('S'),T=gA('T');
+    var R=gA('R'),T=gA('T');
+    var TM={}; T.forEach(function(t){TM[t.id]=t;});
     var rows=[['날짜','학생','학번','학년','반','항목','구분','점수','사유','교사']];
-    [...R].sort((a,b)=>a.ts-b.ts).forEach(r=>{
-      var s=S.find(x=>x.id===r.sid),it=I.find(x=>x.id===r.iid),tc=T.find(x=>x.id===r.tid);
+    [].concat(R).sort(function(a,b){return a.ts-b.ts;}).forEach(function(r){
+      var s=_IDX.S[r.sid],it=_IDX.I[r.iid],tc=TM[r.tid];
       if(!s||!it)return;
-      rows.push([fmt(r.ts),s.name,s.number,s.grade,s.cls,it.name,it.category,it.points,r.reason||'',tc?.name||'']);
+      rows.push([fmt(r.ts),s.name,s.number,s.grade,s.cls,it.name,it.category,it.points,r.reason||'',tc&&tc.name||'']);
     });
     dlCSV(rows,'상벌점_기록_'+fmtD(Date.now())+'.csv'); toast('✅ 내보내기 완료');
   } else if(type==='students'){
-    var S=gA('S').sort((a,b)=>a.grade-b.grade||a.cls-b.cls);
+    var S=gA('S').sort(function(a,b){return a.grade-b.grade||a.cls-b.cls;});
     var rows=[['학년','반','이름','학번','누적','상점','벌점']];
-    S.forEach(s=>{var p=calcPts(s.id);rows.push([s.grade,s.cls,s.name,s.number,p.total,p.rw,p.pn]);});
+    S.forEach(function(s){var p=calcPts(s.id);rows.push([s.grade,s.cls,s.name,s.number,p.total,p.rw,p.pn]);});
     dlCSV(rows,'학생목록_'+fmtD(Date.now())+'.csv'); toast('✅ 내보내기 완료');
   } else if(type==='all'){
     var bk={ver:'v4',at:new Date().toISOString(),T:gA('T'),S:gA('S'),I:gA('I'),R:gA('R')};
@@ -1272,7 +1220,7 @@ function exportData(type){
   }
 }
 function dlCSV(rows,fn){
-  var csv='\uFEFF'+rows.map(r=>r.map(v=>{var s=String(v);return(s.includes(',')||s.includes('"'))?'"'+s.replace(/"/g,'""')+'"':s;}).join(',')).join('\n');
+  var csv='\uFEFF'+rows.map(function(r){return r.map(function(v){var s=String(v);return(s.includes(',')||s.includes('"'))?'"'+s.replace(/"/g,'""')+'"':s;}).join(',');}).join('\n');
   var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));a.download=fn;a.click();
 }
 function importData(e){
@@ -1283,8 +1231,10 @@ function importData(e){
       var d=JSON.parse(ev.target.result);
       if(!d.T||!d.S){toast('올바른 백업 파일이 아닙니다','err');return;}
       if(!confirm('⚠️ 기존 데이터가 덮어씌워집니다. 계속?'))return;
-      sA('T',d.T||[]);sA('S',d.S||[]);sA('I',d.I||[]);sA('R',d.R||[]);
-      toast('✅ 복원 완료!');setTimeout(()=>location.reload(),1500);
+      _CACHE={T:d.T||[],S:d.S||[],I:d.I||[],R:d.R||[]};
+      buildIndex();
+      localStorage.setItem('dp_cache',JSON.stringify(_CACHE));
+      toast('✅ 복원 완료!');setTimeout(function(){location.reload();},1500);
     }catch(err){toast('파일 오류','err');}
   };
   reader.readAsText(file);e.target.value='';
@@ -1293,10 +1243,10 @@ function importData(e){
 /* ── 교사: 상벌점 부여 ── */
 var selItem=null;
 function renderTAward(){
-  var S=gA('S').sort((a,b)=>a.grade-b.grade||a.cls-b.cls||a.name.localeCompare(b.name));
+  var S=gA('S').sort(function(a,b){return a.grade-b.grade||a.cls-b.cls||a.name.localeCompare(b.name);});
   var sel=document.getElementById('ta-stu');
   sel.innerHTML='<option value="">-- 학생 선택 --</option>';
-  S.forEach(s=>sel.innerHTML+=`<option value="${s.id}">${s.grade}학년 ${s.cls}반 ${s.name} (${s.number})</option>`);
+  S.forEach(function(s){sel.innerHTML+='<option value="'+s.id+'">'+s.grade+'학년 '+s.cls+'반 '+s.name+' ('+s.number+')</option>';});
   renderChips(); selItem=null;
   document.getElementById('prev').style.display='none';
   document.getElementById('ta-rsn').value='';
@@ -1306,19 +1256,16 @@ function renderChips(){
   ['r','p'].forEach(function(t){
     var cat=t==='r'?'상점':'벌점';
     var el=document.getElementById('chips-'+t);
-    var list=I.filter(i=>i.category===cat);
+    var list=I.filter(function(i){return i.category===cat;});
     if(!list.length){el.innerHTML='<p style="color:#bbb;font-size:.82em">항목 없음</p>';return;}
-    el.innerHTML=list.map(i=>`<div class="chip" id="chip-${i.id}" onclick="pickChip('${i.id}','${t}')">
-      <span class="cn">${i.name}</span>
-      <span class="cp2 ${i.points>0?'pos':'neg'}">${ps(i.points)}</span>
-    </div>`).join('');
+    el.innerHTML=list.map(function(i){return '<div class="chip" id="chip-'+i.id+'" onclick="pickChip(\''+i.id+'\',\''+t+'\')"><span class="cn">'+i.name+'</span><span class="cp2 '+(i.points>0?'pos':'neg')+'">'+ps(i.points)+'</span></div>';}).join('');
   });
 }
 function pickChip(iid,type){
-  document.querySelectorAll('.chip').forEach(c=>c.classList.remove('sr','sp'));
+  document.querySelectorAll('.chip').forEach(function(c){c.classList.remove('sr','sp');});
   selItem=iid;
   document.getElementById('chip-'+iid).classList.add(type==='r'?'sr':'sp');
-  var it=gA('I').find(i=>i.id===iid);
+  var it=_IDX.I[iid];
   document.getElementById('prev-txt').textContent=it.name+' ('+ps(it.points)+'점)';
   document.getElementById('prev').style.display='block';
 }
@@ -1328,22 +1275,22 @@ function submitAward(){
   if(!sid){toast('학생을 선택하세요','err');return;}
   if(!selItem){toast('항목을 선택하세요','err');return;}
   var R=gA('R');
-  R.push({id:uid(),sid,iid:selItem,tid:CU.tid,reason:rsn,ts:Date.now()});
+  R.push({id:uid(),sid:sid,iid:selItem,tid:CU.tid,reason:rsn,ts:Date.now()});
   clearPtsCache();
   sA('R',R);
-  var s=gA('S').find(s=>s.id===sid),it=gA('I').find(i=>i.id===selItem);
+  var s=_IDX.S[sid],it=_IDX.I[selItem];
   toast('✅ '+s.name+' → 「'+it.name+'」 '+ps(it.points)+'점 부여 완료');
   document.getElementById('ta-stu').value='';
   document.getElementById('ta-rsn').value='';
-  document.querySelectorAll('.chip').forEach(c=>c.classList.remove('sr','sp'));
+  document.querySelectorAll('.chip').forEach(function(c){c.classList.remove('sr','sp');});
   selItem=null; document.getElementById('prev').style.display='none';
 }
 function renderTLog(){
-  var R=gA('R').filter(r=>r.tid===CU.tid),I=gA('I'),S=gA('S');
+  var R=gA('R').filter(function(r){return r.tid===CU.tid;}),T=gA('T');
   var kw=(document.getElementById('tl-kw')?.value||'').toLowerCase();
   var cat=document.getElementById('tl-cat')?.value||'';
-  var rows=[...R].reverse().filter(r=>{
-    var s=S.find(x=>x.id===r.sid),it=I.find(x=>x.id===r.iid);
+  var rows=[].concat(R).reverse().filter(function(r){
+    var s=_IDX.S[r.sid],it=_IDX.I[r.iid];
     if(!s||!it)return false;
     if(cat&&it.category!==cat)return false;
     if(kw&&!s.name.toLowerCase().includes(kw)&&!s.number.includes(kw))return false;
@@ -1351,47 +1298,42 @@ function renderTLog(){
   });
   var tb=document.getElementById('tlog-body');
   if(!rows.length){tb.innerHTML='<tr><td colspan="8" class="nd">기록 없음</td></tr>';return;}
-  tb.innerHTML=rows.map(r=>{
-    var s=S.find(x=>x.id===r.sid),it=I.find(x=>x.id===r.iid);
+  tb.innerHTML=rows.map(function(r){
+    var s=_IDX.S[r.sid],it=_IDX.I[r.iid];
     var bdg=it.category==='상점'?'<span class="bdg bdg-r">상점</span>':'<span class="bdg bdg-p">벌점</span>';
-    return`<tr class="${it.points>0?'rp':'rn'}">
-      <td>${fmt(r.ts)}</td><td><b>${s.name}</b></td><td>${s.number}</td>
-      <td>${s.grade}학년 ${s.cls}반</td><td>${it.name}</td><td>${bdg}</td>
-      <td class="${pc(it.points)}">${ps(it.points)}</td><td>${r.reason||'-'}</td>
-    </tr>`;
+    return '<tr class="'+(it.points>0?'rp':'rn')+'">'
+      +'<td>'+fmt(r.ts)+'</td><td><b>'+s.name+'</b></td><td>'+s.number+'</td>'
+      +'<td>'+s.grade+'학년 '+s.cls+'반</td><td>'+it.name+'</td><td>'+bdg+'</td>'
+      +'<td class="'+pc(it.points)+'">'+ps(it.points)+'</td><td>'+(r.reason||'-')+'</td></tr>';
   }).join('');
 }
 
 /* ── 학생 ── */
 function renderSMy(){
-  var s=gA('S').find(s=>s.id===CU.sid);
+  var s=gA('S').find(function(s){return s.id===CU.sid;});
   if(!s){document.getElementById('s-prof').innerHTML='<p>정보 없음</p>';return;}
-  var p=calcPts(s.id),R=gA('R').filter(r=>r.sid===s.id),I=gA('I'),T=gA('T');
-  document.getElementById('s-prof').innerHTML=`
-    <div class="sprof">
-      <div class="sava">🎒</div>
-      <div class="sinfo"><h2>${s.name}</h2><p>${s.grade}학년 ${s.cls}반 · 학번: ${s.number}</p></div>
-      <div class="spts"><div class="big">${ps(p.total)}</div><div class="lbl">누적 드림포인트</div></div>
-    </div>`;
+  var p=calcPts(s.id),R=gA('R').filter(function(r){return r.sid===s.id;}),T=gA('T');
+  var TM={}; T.forEach(function(t){TM[t.id]=t;});
+  document.getElementById('s-prof').innerHTML=
+    '<div class="sprof"><div class="sava">🎒</div>'
+    +'<div class="sinfo"><h2>'+s.name+'</h2><p>'+s.grade+'학년 '+s.cls+'반 · 학번: '+s.number+'</p></div>'
+    +'<div class="spts"><div class="big">'+ps(p.total)+'</div><div class="lbl">누적 드림포인트</div></div></div>';
   var st=p.total>=15?'⭐ 우수':p.total<=-10?'⚠️ 주의':'✅ 보통';
-  document.getElementById('s-ms').innerHTML=`
-    <div class="mc g"><span class="mn">+${p.rw}</span><div class="ml">상점 합계</div></div>
-    <div class="mc r"><span class="mn">${p.pn}</span><div class="ml">벌점 합계</div></div>
-    <div class="mc o"><span class="mn">${R.length}</span><div class="ml">기록 수</div></div>
-    <div class="mc"><span class="mn" style="font-size:1.1em">${st}</span><div class="ml">현재 상태</div></div>`;
+  document.getElementById('s-ms').innerHTML=
+    '<div class="mc g"><span class="mn">+'+p.rw+'</span><div class="ml">상점 합계</div></div>'
+    +'<div class="mc r"><span class="mn">'+p.pn+'</span><div class="ml">벌점 합계</div></div>'
+    +'<div class="mc o"><span class="mn">'+R.length+'</span><div class="ml">기록 수</div></div>'
+    +'<div class="mc"><span class="mn" style="font-size:1.1em">'+st+'</span><div class="ml">현재 상태</div></div>';
   var tl=document.getElementById('s-tl');
   if(!R.length){tl.innerHTML='<p class="nd">기록 없음</p>';return;}
-  tl.innerHTML=[...R].reverse().map(r=>{
-    var it=I.find(i=>i.id===r.iid);if(!it)return'';
-    var tc=T.find(t=>t.id===r.tid);
-    return`<div class="tli">
-      <div class="tld ${it.points>0?'r':'p'}">${it.points>0?'⭐':'⚠️'}</div>
-      <div class="tlb">
-        <div class="tlt">${it.name}</div>
-        <div class="tlm">📅 ${fmt(r.ts)} · 👩‍🏫 ${tc?.name||'?'} 선생님${r.reason?' · 📝 '+r.reason:''}</div>
-      </div>
-      <div class="tlp ${pc(it.points)}">${ps(it.points)}점</div>
-    </div>`;
+  tl.innerHTML=[].concat(R).reverse().map(function(r){
+    var it=_IDX.I[r.iid]; if(!it)return'';
+    var tc=TM[r.tid];
+    return '<div class="tli">'
+      +'<div class="tld '+(it.points>0?'r':'p')+'">'+(it.points>0?'⭐':'⚠️')+'</div>'
+      +'<div class="tlb"><div class="tlt">'+it.name+'</div>'
+      +'<div class="tlm">📅 '+fmt(r.ts)+' · 👩‍🏫 '+((tc&&tc.name)||'?')+' 선생님'+(r.reason?' · 📝 '+r.reason:'')+'</div></div>'
+      +'<div class="tlp '+pc(it.points)+'">'+ps(it.points)+'점</div></div>';
   }).join('');
 }
 
@@ -1407,200 +1349,148 @@ function execDel(){
   else if(_dt==='I'){sA('I',gA('I').filter(function(i){return i.id!==_di;}));toast('항목 삭제됨','inf');renderAItem();}
   closeModal();
 }
-document.getElementById('modal').addEventListener('click',e=>{if(e.target===document.getElementById('modal'))closeModal();});
+document.getElementById('modal').addEventListener('click',function(e){if(e.target===document.getElementById('modal'))closeModal();});
 
 /* ============================================================
    ★ 엑셀 파싱 공통
 ============================================================ */
-var _xlTeacherRows = [];
-var _xlStudentRows = [];
+var _xlTeacherRows=[], _xlStudentRows=[];
 
-function handleXLDrop(e, type){
+function handleXLDrop(e,type){
   e.preventDefault();
-  var zone = document.getElementById('drop-'+type);
-  zone.style.borderColor = type==='teacher'?'#b0b8f0':'#a5d6a7';
-  zone.style.background   = type==='teacher'?'#f5f6ff':'#f2fcf3';
-  var file = e.dataTransfer.files[0];
-  if(!file) return;
-  parseXLFile(file, type);
+  var zone=document.getElementById('drop-'+type);
+  zone.style.borderColor=type==='teacher'?'#b0b8f0':'#a5d6a7';
+  zone.style.background=type==='teacher'?'#f5f6ff':'#f2fcf3';
+  var file=e.dataTransfer.files[0]; if(!file)return;
+  parseXLFile(file,type);
 }
 function readXLTeacher(inp){ if(inp.files[0]) parseXLFile(inp.files[0],'teacher'); inp.value=''; }
 function readXLStudent(inp){ if(inp.files[0]) parseXLFile(inp.files[0],'student'); inp.value=''; }
 
-function parseXLFile(file, type){
-  var reader = new FileReader();
-  reader.onload = function(e){
-    try {
-      var data = new Uint8Array(e.target.result);
-      var wb   = XLSX.read(data, {type:'array'});
-
-      // 시트 찾기: 교사_일괄등록 or 학생_일괄등록 우선, 없으면 첫 시트
-      var targetName = type==='teacher' ? '교사_일괄등록' : '학생_일괄등록';
-      var sheetName  = wb.SheetNames.includes(targetName) ? targetName : wb.SheetNames[0];
-      var ws         = wb.Sheets[sheetName];
-      var rows       = XLSX.utils.sheet_to_json(ws, {header:1, defval:''});
-
-      // 헤더행(비어있거나 '*' 포함 텍스트) 건너뛰기
-      var dataRows = rows.filter(function(r){
-        var first = String(r[0]||'').trim();
-        return first && !first.includes('*') && !first.includes('이름') &&
-               !first.includes('학년') && !first.includes('STEP') && !first.includes('📌');
+function parseXLFile(file,type){
+  var reader=new FileReader();
+  reader.onload=function(e){
+    try{
+      var data=new Uint8Array(e.target.result);
+      var wb=XLSX.read(data,{type:'array'});
+      var targetName=type==='teacher'?'교사_일괄등록':'학생_일괄등록';
+      var sheetName=wb.SheetNames.includes(targetName)?targetName:wb.SheetNames[0];
+      var ws=wb.Sheets[sheetName];
+      var rows=XLSX.utils.sheet_to_json(ws,{header:1,defval:''});
+      var dataRows=rows.filter(function(r){
+        var first=String(r[0]||'').trim();
+        return first&&!first.includes('*')&&!first.includes('이름')&&!first.includes('학년')&&!first.includes('STEP')&&!first.includes('📌');
       });
-
-      if(type==='teacher') { _xlTeacherRows = dataRows; showTeacherPreview(dataRows); }
-      else                 { _xlStudentRows = dataRows; showStudentPreview(dataRows); }
-    } catch(err){
-      toast('파일 읽기 오류: '+err.message,'err');
-    }
+      if(type==='teacher'){_xlTeacherRows=dataRows;showTeacherPreview(dataRows);}
+      else{_xlStudentRows=dataRows;showStudentPreview(dataRows);}
+    }catch(err){toast('파일 읽기 오류: '+err.message,'err');}
   };
   reader.readAsArrayBuffer(file);
 }
 
 function showTeacherPreview(rows){
-  var T = gA('T');
-  var tbody = document.getElementById('preview-teacher-body');
-  tbody.innerHTML = rows.map(function(r, i){
-    var name=String(r[0]||'').trim(), lid=String(r[1]||'').trim(),
-        pw=String(r[2]||'').trim(), assign=String(r[3]||'').trim();
-    var status, cls;
-    if(!name||!lid||!pw){ status='❌ 필수항목 누락'; cls='rn'; }
-    else if(T.find(t=>t.loginId===lid)){ status='⏭️ 중복'; cls=''; }
-    else { status='✅ 등록 가능'; cls='rp'; }
+  var T=gA('T');
+  var tbody=document.getElementById('preview-teacher-body');
+  tbody.innerHTML=rows.map(function(r,i){
+    var name=String(r[0]||'').trim(),lid=String(r[1]||'').trim(),pw=String(r[2]||'').trim(),assign=String(r[3]||'').trim();
+    var status,cls;
+    if(!name||!lid||!pw){status='❌ 필수항목 누락';cls='rn';}
+    else if(T.find(function(t){return t.loginId===lid;})){status='⏭️ 중복';cls='';}
+    else{status='✅ 등록 가능';cls='rp';}
     return '<tr class="'+cls+'"><td>'+(i+1)+'</td><td>'+name+'</td><td>'+lid+'</td><td>'+pw+'</td><td>'+(assign||'-')+'</td><td>'+status+'</td></tr>';
   }).join('');
-  document.getElementById('preview-teacher').style.display = 'block';
-  document.getElementById('bulk-teacher-result').style.display = 'none';
+  document.getElementById('preview-teacher').style.display='block';
+  document.getElementById('bulk-teacher-result').style.display='none';
 }
 
 function showStudentPreview(rows){
-  var S = gA('S');
-  var tbody = document.getElementById('preview-student-body');
-  tbody.innerHTML = rows.map(function(r, i){
-    var grade=String(r[0]||'').trim(), cls2=String(r[1]||'').trim(),
-        name=String(r[2]||'').trim(), num=String(r[3]||'').trim(), pw=String(r[4]||'').trim();
-    var status, cls;
-    if(!grade||!cls2||!name||!num||!pw){ status='❌ 필수항목 누락'; cls='rn'; }
-    else if(S.find(s=>s.number===num)){ status='⏭️ 중복'; cls=''; }
-    else { status='✅ 등록 가능'; cls='rp'; }
+  var S=gA('S');
+  var tbody=document.getElementById('preview-student-body');
+  tbody.innerHTML=rows.map(function(r,i){
+    var grade=String(r[0]||'').trim(),cls2=String(r[1]||'').trim(),name=String(r[2]||'').trim(),num=String(r[3]||'').trim(),pw=String(r[4]||'').trim();
+    var status,cls;
+    if(!grade||!cls2||!name||!num||!pw){status='❌ 필수항목 누락';cls='rn';}
+    else if(S.find(function(s){return s.number===num;})){status='⏭️ 중복';cls='';}
+    else{status='✅ 등록 가능';cls='rp';}
     return '<tr class="'+cls+'"><td>'+(i+1)+'</td><td>'+grade+'</td><td>'+cls2+'</td><td>'+name+'</td><td>'+num+'</td><td>'+pw+'</td><td>'+status+'</td></tr>';
   }).join('');
-  document.getElementById('preview-student').style.display = 'block';
-  document.getElementById('bulk-student-result').style.display = 'none';
+  document.getElementById('preview-student').style.display='block';
+  document.getElementById('bulk-student-result').style.display='none';
 }
 
 function cancelPreview(type){
-  document.getElementById('preview-'+type).style.display = 'none';
-  if(type==='teacher') _xlTeacherRows=[];
+  document.getElementById('preview-'+type).style.display='none';
+  if(type==='teacher')_xlTeacherRows=[];
   else _xlStudentRows=[];
 }
 
-/* ============================================================
-   ★ 교사 일괄 등록 (엑셀 기반)
-============================================================ */
 function doBulkTeacher(){
-  var rows = _xlTeacherRows;
-  if(!rows.length){ toast('먼저 엑셀 파일을 업로드하세요','err'); return; }
-  var T = gA('T');
-  var ok=[], skip=[], err=[];
-
-  rows.forEach(function(r, idx){
-    var name=String(r[0]||'').trim(), loginId=String(r[1]||'').trim(),
-        pw=String(r[2]||'').trim(), assign=String(r[3]||'').trim();
-    if(!name||!loginId||!pw){ err.push((idx+1)+'행: 필수항목 누락'); return; }
-    if(T.find(t=>t.loginId===loginId)){ skip.push(name+'('+loginId+')'); return; }
-    T.push({id:uid(),name,loginId,pw,assign});
-    ok.push(name);
+  var rows=_xlTeacherRows;
+  if(!rows.length){toast('먼저 엑셀 파일을 업로드하세요','err');return;}
+  var T=gA('T'),ok=[],skip=[],err=[];
+  rows.forEach(function(r,idx){
+    var name=String(r[0]||'').trim(),loginId=String(r[1]||'').trim(),pw=String(r[2]||'').trim(),assign=String(r[3]||'').trim();
+    if(!name||!loginId||!pw){err.push((idx+1)+'행: 필수항목 누락');return;}
+    if(T.find(function(t){return t.loginId===loginId;})){skip.push(name+'('+loginId+')');return;}
+    T.push({id:uid(),name:name,loginId:loginId,pw:pw,assign:assign}); ok.push(name);
   });
-
   sA('T',T);
   var res=[];
-  if(ok.length)   res.push('<span style="color:#2e7d32;font-weight:700">✅ 등록 완료: '+ok.length+'명 ('+ok.join(', ')+')</span>');
-  if(skip.length) res.push('<span style="color:#fb8c00;font-weight:700">⏭️ 중복 건너뜀: '+skip.join(', ')+'</span>');
-  if(err.length)  res.push('<span style="color:#c62828;font-weight:700">❌ 오류: '+err.join(' / ')+'</span>');
+  if(ok.length) res.push('<span style="color:#2e7d32;font-weight:700">✅ 등록 완료: '+ok.length+'명</span>');
+  if(skip.length) res.push('<span style="color:#fb8c00;font-weight:700">⏭️ 중복: '+skip.join(', ')+'</span>');
+  if(err.length) res.push('<span style="color:#c62828;font-weight:700">❌ 오류: '+err.join(' / ')+'</span>');
   var el=document.getElementById('bulk-teacher-result');
-  el.innerHTML=res.join('<br>');
-  el.style.cssText='display:block;background:#f8f9fa;border:1px solid #e0e0e0;border-radius:8px;padding:12px 14px;font-size:.85em;line-height:2.1';
-  document.getElementById('preview-teacher').style.display='none';
-  _xlTeacherRows=[];
-  if(ok.length){ toast('✅ 교사 '+ok.length+'명 등록 완료'); renderATch(); }
+  el.innerHTML=res.join('<br>'); el.style.cssText='display:block;background:#f8f9fa;border:1px solid #e0e0e0;border-radius:8px;padding:12px 14px;font-size:.85em;line-height:2.1';
+  document.getElementById('preview-teacher').style.display='none'; _xlTeacherRows=[];
+  if(ok.length){toast('✅ 교사 '+ok.length+'명 등록 완료');renderATch();}
   else toast('등록된 교사가 없습니다','err');
 }
 
-/* ============================================================
-   ★ 학생 일괄 등록 (엑셀 기반)
-============================================================ */
 function doBulkStudent(){
-  var rows = _xlStudentRows;
-  if(!rows.length){ toast('먼저 엑셀 파일을 업로드하세요','err'); return; }
-  var S = gA('S');
-  var ok=[], skip=[], err=[];
-
-  rows.forEach(function(r, idx){
-    var grade=parseInt(r[0]), cls=parseInt(r[1]),
-        name=String(r[2]||'').trim(), number=String(r[3]||'').trim(), pw=String(r[4]||'').trim();
-    if(!name||!number||!pw||isNaN(grade)||isNaN(cls)){ err.push((idx+1)+'행: 형식 오류'); return; }
-    if(S.find(s=>s.number===number)){ skip.push(name+'('+number+')'); return; }
-    S.push({id:uid(),name,number,pw,grade,cls});
-    ok.push(name);
+  var rows=_xlStudentRows;
+  if(!rows.length){toast('먼저 엑셀 파일을 업로드하세요','err');return;}
+  var S=gA('S'),ok=[],skip=[],err=[];
+  rows.forEach(function(r,idx){
+    var grade=parseInt(r[0]),cls=parseInt(r[1]),name=String(r[2]||'').trim(),number=String(r[3]||'').trim(),pw=String(r[4]||'').trim();
+    if(!name||!number||!pw||isNaN(grade)||isNaN(cls)){err.push((idx+1)+'행: 형식 오류');return;}
+    if(S.find(function(s){return s.number===number;})){skip.push(name+'('+number+')');return;}
+    S.push({id:uid(),name:name,number:number,pw:pw,grade:grade,cls:cls}); ok.push(name);
   });
-
   sA('S',S);
   var res=[];
-  if(ok.length)   res.push('<span style="color:#2e7d32;font-weight:700">✅ 등록 완료: '+ok.length+'명 ('+ok.slice(0,8).join(', ')+(ok.length>8?'…':'')+')</span>');
-  if(skip.length) res.push('<span style="color:#fb8c00;font-weight:700">⏭️ 중복 건너뜀: '+skip.join(', ')+'</span>');
-  if(err.length)  res.push('<span style="color:#c62828;font-weight:700">❌ 오류: '+err.join(' / ')+'</span>');
+  if(ok.length) res.push('<span style="color:#2e7d32;font-weight:700">✅ 등록 완료: '+ok.length+'명</span>');
+  if(skip.length) res.push('<span style="color:#fb8c00;font-weight:700">⏭️ 중복: '+skip.join(', ')+'</span>');
+  if(err.length) res.push('<span style="color:#c62828;font-weight:700">❌ 오류: '+err.join(' / ')+'</span>');
   var el=document.getElementById('bulk-student-result');
-  el.innerHTML=res.join('<br>');
-  el.style.cssText='display:block;background:#f8f9fa;border:1px solid #e0e0e0;border-radius:8px;padding:12px 14px;font-size:.85em;line-height:2.1';
-  document.getElementById('preview-student').style.display='none';
-  _xlStudentRows=[];
-  if(ok.length){ toast('✅ 학생 '+ok.length+'명 등록 완료'); renderAAcc(); }
+  el.innerHTML=res.join('<br>'); el.style.cssText='display:block;background:#f8f9fa;border:1px solid #e0e0e0;border-radius:8px;padding:12px 14px;font-size:.85em;line-height:2.1';
+  document.getElementById('preview-student').style.display='none'; _xlStudentRows=[];
+  if(ok.length){toast('✅ 학생 '+ok.length+'명 등록 완료');renderAAcc();}
   else toast('등록된 학생이 없습니다','err');
 }
 
-/* ============================================================
-   ★ 엑셀 양식 다운로드 (SheetJS로 생성)
-============================================================ */
 function downloadXLTemplate(type){
-  var wb = XLSX.utils.book_new();
+  if(typeof XLSX==='undefined'){toast('잠시 후 다시 시도하세요','err');return;}
+  var wb=XLSX.utils.book_new();
   if(type==='teacher'){
-    var data = [
-      ['이름 *','아이디(로그인) *','비밀번호 *','담당 학급 (선택)'],
-      ['김수민','teacher01','1234','1학년 1반'],
-      ['이지현','teacher02','1234','2학년 3반'],
-      ['박철호','teacher03','1234','3학년 2반'],
-    ];
-    var ws = XLSX.utils.aoa_to_sheet(data);
+    var ws=XLSX.utils.aoa_to_sheet([['이름 *','아이디(로그인) *','비밀번호 *','담당 학급 (선택)'],['김수민','teacher01','1234','1학년 1반'],['이지현','teacher02','1234','2학년 3반']]);
     ws['!cols']=[{wch:14},{wch:20},{wch:14},{wch:20}];
     XLSX.utils.book_append_sheet(wb,ws,'교사_일괄등록');
-    XLSX.writeFile(wb,'교사_일괄등록_양식.xlsx');
-    toast('✅ 교사 양식 다운로드 완료');
+    XLSX.writeFile(wb,'교사_일괄등록_양식.xlsx'); toast('✅ 교사 양식 다운로드');
   } else {
-    var data = [
-      ['학년 *','반 *','이름 *','학번 *','비밀번호 *'],
-      [1,1,'홍길동','10101','1234'],
-      [1,1,'김철수','10102','1234'],
-      [1,2,'이영희','10201','1234'],
-      [2,1,'박지민','20101','1234'],
-    ];
-    var ws = XLSX.utils.aoa_to_sheet(data);
+    var ws=XLSX.utils.aoa_to_sheet([['학년 *','반 *','이름 *','학번 *','비밀번호 *'],[1,1,'홍길동','10101','1234'],[1,2,'이영희','10201','1234']]);
     ws['!cols']=[{wch:8},{wch:8},{wch:14},{wch:14},{wch:14}];
     XLSX.utils.book_append_sheet(wb,ws,'학생_일괄등록');
-    XLSX.writeFile(wb,'학생_일괄등록_양식.xlsx');
-    toast('✅ 학생 양식 다운로드 완료');
+    XLSX.writeFile(wb,'학생_일괄등록_양식.xlsx'); toast('✅ 학생 양식 다운로드');
   }
 }
 
-/* ============================================================
-   ★ GAS URL 미설정 시 안내 배너 표시
-============================================================ */
-(function checkGASBanner(){
+/* GAS 미설정 배너 */
+(function(){
   if(!isGASReady()){
-    var banner=document.createElement('div');
-    banner.id='gas-banner';
-    banner.style.cssText='position:fixed;bottom:0;left:0;right:0;background:linear-gradient(135deg,#667eea,#764ba2);color:white;padding:11px 20px;font-size:.83em;font-weight:600;z-index:9990;display:flex;align-items:center;justify-content:space-between;gap:10px;box-shadow:0 -3px 12px rgba(0,0,0,.15)';
-    banner.innerHTML='<span>⚠️ <b>Google Sheets 미연동 상태</b> — 현재 이 기기(브라우저)에만 저장됩니다. 링크 공유 후 공동 사용하려면 Apps Script URL을 설정하세요.</span><button onclick="document.getElementById(\'gas-banner\').style.display=\'none\'" style="background:rgba(255,255,255,.25);border:none;color:white;border-radius:6px;padding:5px 12px;cursor:pointer;font-weight:700;font-size:.9em;white-space:nowrap">닫기</button>';
-    document.body.appendChild(banner);
+    var b=document.createElement('div');
+    b.style.cssText='position:fixed;bottom:0;left:0;right:0;background:linear-gradient(135deg,#667eea,#764ba2);color:white;padding:10px 18px;font-size:.82em;font-weight:600;z-index:9990;display:flex;align-items:center;justify-content:space-between;gap:10px;';
+    b.innerHTML='<span>⚠️ <b>Google Sheets 미연동</b> — 현재 이 기기에만 저장됩니다.</span><button onclick="this.parentNode.remove()" style="background:rgba(255,255,255,.25);border:none;color:white;border-radius:6px;padding:4px 12px;cursor:pointer;font-weight:700;">닫기</button>';
+    document.body.appendChild(b);
   }
 })();
 </script>
