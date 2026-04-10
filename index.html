@@ -4,7 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>드림포인트</title>
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
 <style>
 *{margin:0;padding:0;box-sizing:border-box;}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:linear-gradient(135deg,#667eea,#764ba2);min-height:100vh;}
@@ -364,7 +365,7 @@ tbody tr:last-child td{border-bottom:none;}
         <div class="card">
           <div class="cttl">📋 전체 상벌점 기록</div>
           <div class="fb">
-            <input type="text" id="f-kw" placeholder="🔍 학생·교사 검색" oninput="renderALog()">
+            <input type="text" id="f-kw" placeholder="🔍 학생·교사 검색" oninput="debounce(renderALog,'alog')">
             <select id="f-cat" onchange="renderALog()"><option value="">전체</option><option value="상점">상점</option><option value="벌점">벌점</option></select>
             <select id="f-gr"  onchange="renderALog()"><option value="">전체학년</option><option value="1">1학년</option><option value="2">2학년</option><option value="3">3학년</option></select>
             <input type="date" id="f-sd" onchange="renderALog()">
@@ -396,7 +397,7 @@ tbody tr:last-child td{border-bottom:none;}
         <div class="card">
           <div class="cttl">👥 학생 현황</div>
           <div class="fb">
-            <input type="text" id="as-kw" placeholder="🔍 이름·학번" oninput="renderAStu()">
+            <input type="text" id="as-kw" placeholder="🔍 이름·학번" oninput="debounce(renderAStu,'astu')">
             <select id="as-gr" onchange="renderAStu()"><option value="">전체학년</option><option value="1">1학년</option><option value="2">2학년</option><option value="3">3학년</option></select>
           </div>
           <div class="tw"><table>
@@ -417,7 +418,7 @@ tbody tr:last-child td{border-bottom:none;}
           </div>
           <h4 style="font-size:.9em;color:#555;margin-bottom:10px">🎒 학생 비밀번호</h4>
           <div class="fb">
-            <input type="text" id="pw-kw" placeholder="🔍 이름·학번" oninput="renderPW()">
+            <input type="text" id="pw-kw" placeholder="🔍 이름·학번" oninput="debounce(renderPW,'pw')">
             <select id="pw-gr" onchange="renderPW()"><option value="">전체학년</option><option value="1">1학년</option><option value="2">2학년</option><option value="3">3학년</option></select>
           </div>
           <div class="tw"><table><thead><tr><th>학년</th><th>반</th><th>이름</th><th>학번</th><th>새 비밀번호</th><th>변경</th></tr></thead>
@@ -445,20 +446,38 @@ tbody tr:last-child td{border-bottom:none;}
           </table></div>
         </div>
 
-        <!-- 교사 일괄 등록 -->
+        <!-- 교사 엑셀 일괄 등록 -->
         <div class="card">
-          <div class="cttl">📋 교사 일괄 등록</div>
-          <p style="font-size:.83em;color:#666;margin-bottom:6px;line-height:1.8">
-            한 줄에 교사 한 명씩 입력하세요.<br>
-            형식: <code style="background:#eef;padding:1px 6px;border-radius:4px;font-family:monospace">이름,아이디,비밀번호,담당(선택)</code>
-          </p>
-          <p style="font-size:.8em;color:#999;margin-bottom:10px">예: <code style="background:#f4f4f4;padding:1px 6px;border-radius:4px">김선생,teacher01,1234,1학년 1반</code></p>
-          <textarea id="bulk-teacher" rows="6"
-            style="width:100%;padding:11px 13px;border:2px solid #e0e0e0;border-radius:9px;font-family:monospace;font-size:.85em;resize:vertical;line-height:1.7"
-            placeholder="김선생,teacher01,1234,1학년 1반&#10;이선생,teacher02,1234,2학년 3반&#10;박선생,teacher03,1234"></textarea>
-          <div style="display:flex;gap:8px;margin-top:10px">
-            <button class="btn b-pri" onclick="doBulkTeacher()" style="flex:1;padding:11px">👩‍🏫 일괄 등록 실행</button>
-            <button class="btn b-gst" onclick="document.getElementById('bulk-teacher').value=''" style="padding:11px 14px">🗑️ 초기화</button>
+          <div class="cttl">📊 교사 엑셀 일괄 등록</div>
+          <!-- 드래그앤드롭 존 -->
+          <div id="drop-teacher"
+            style="border:2.5px dashed #b0b8f0;border-radius:12px;padding:28px 20px;text-align:center;background:#f5f6ff;cursor:pointer;transition:.2s;margin-bottom:12px"
+            onclick="document.getElementById('xl-teacher').click()"
+            ondragover="event.preventDefault();this.style.borderColor='#667eea';this.style.background='#eef0ff'"
+            ondragleave="this.style.borderColor='#b0b8f0';this.style.background='#f5f6ff'"
+            ondrop="handleXLDrop(event,'teacher')">
+            <div style="font-size:2.2em;margin-bottom:8px">📂</div>
+            <div style="font-weight:700;color:#667eea;font-size:.97em">엑셀 파일을 여기에 끌어다 놓거나 클릭하세요</div>
+            <div style="font-size:.8em;color:#999;margin-top:5px">.xlsx / .csv 파일 지원 · 교사_일괄등록 시트 사용</div>
+          </div>
+          <input type="file" id="xl-teacher" accept=".xlsx,.csv" style="display:none" onchange="readXLTeacher(this)">
+          <div style="display:flex;gap:8px;margin-bottom:8px">
+            <div style="flex:1;background:#f0f0ff;border-radius:8px;padding:10px 14px;font-size:.82em;color:#555;line-height:1.9">
+              <b style="color:#667eea">📋 엑셀 열 순서</b><br>
+              이름 · 아이디 · 비밀번호 · 담당(선택)
+            </div>
+          </div>
+          <!-- 미리보기 테이블 -->
+          <div id="preview-teacher" style="display:none">
+            <div style="font-weight:700;font-size:.88em;color:#444;margin-bottom:6px">👀 미리보기 (등록 전 확인)</div>
+            <div class="tw" style="max-height:220px;overflow-y:auto">
+              <table><thead><tr><th>#</th><th>이름</th><th>아이디</th><th>비밀번호</th><th>담당</th><th>상태</th></tr></thead>
+              <tbody id="preview-teacher-body"></tbody></table>
+            </div>
+            <div style="display:flex;gap:8px;margin-top:10px">
+              <button class="btn b-pri" onclick="doBulkTeacher()" style="flex:1;padding:11px">👩‍🏫 등록 실행</button>
+              <button class="btn b-gst" onclick="cancelPreview('teacher')" style="padding:11px 14px">✕ 취소</button>
+            </div>
           </div>
           <div id="bulk-teacher-result" style="margin-top:10px;display:none"></div>
         </div>
@@ -488,20 +507,35 @@ tbody tr:last-child td{border-bottom:none;}
           </table></div>
         </div>
 
-        <!-- 학생 일괄 등록 -->
+        <!-- 학생 엑셀 일괄 등록 -->
         <div class="card">
-          <div class="cttl">📋 학생 일괄 등록</div>
-          <p style="font-size:.83em;color:#666;margin-bottom:6px;line-height:1.8">
-            한 줄에 학생 한 명씩 입력하세요.<br>
-            형식: <code style="background:#eef;padding:1px 6px;border-radius:4px;font-family:monospace">학년,반,이름,학번,비밀번호</code>
-          </p>
-          <p style="font-size:.8em;color:#999;margin-bottom:10px">예: <code style="background:#f4f4f4;padding:1px 6px;border-radius:4px">1,1,홍길동,10101,1234</code></p>
-          <textarea id="bulk-student" rows="8"
-            style="width:100%;padding:11px 13px;border:2px solid #e0e0e0;border-radius:9px;font-family:monospace;font-size:.85em;resize:vertical;line-height:1.7"
-            placeholder="1,1,홍길동,10101,1234&#10;1,1,김철수,10102,1234&#10;1,2,이영희,10201,1234&#10;2,1,박지민,20101,1234"></textarea>
-          <div style="display:flex;gap:8px;margin-top:10px">
-            <button class="btn b-pri" onclick="doBulkStudent()" style="flex:1;padding:11px">🎒 일괄 등록 실행</button>
-            <button class="btn b-gst" onclick="document.getElementById('bulk-student').value=''" style="padding:11px 14px">🗑️ 초기화</button>
+          <div class="cttl">📊 학생 엑셀 일괄 등록</div>
+          <div id="drop-student"
+            style="border:2.5px dashed #a5d6a7;border-radius:12px;padding:28px 20px;text-align:center;background:#f2fcf3;cursor:pointer;transition:.2s;margin-bottom:12px"
+            onclick="document.getElementById('xl-student').click()"
+            ondragover="event.preventDefault();this.style.borderColor='#43a047';this.style.background='#e8f5e9'"
+            ondragleave="this.style.borderColor='#a5d6a7';this.style.background='#f2fcf3'"
+            ondrop="handleXLDrop(event,'student')">
+            <div style="font-size:2.2em;margin-bottom:8px">📂</div>
+            <div style="font-weight:700;color:#2e7d32;font-size:.97em">엑셀 파일을 여기에 끌어다 놓거나 클릭하세요</div>
+            <div style="font-size:.8em;color:#999;margin-top:5px">.xlsx / .csv 파일 지원 · 학생_일괄등록 시트 사용</div>
+          </div>
+          <input type="file" id="xl-student" accept=".xlsx,.csv" style="display:none" onchange="readXLStudent(this)">
+          <div style="flex:1;background:#f0fff3;border-radius:8px;padding:10px 14px;font-size:.82em;color:#555;line-height:1.9;margin-bottom:8px">
+            <b style="color:#2e7d32">📋 엑셀 열 순서</b><br>
+            학년 · 반 · 이름 · 학번 · 비밀번호
+          </div>
+          <!-- 미리보기 테이블 -->
+          <div id="preview-student" style="display:none">
+            <div style="font-weight:700;font-size:.88em;color:#444;margin-bottom:6px">👀 미리보기 (등록 전 확인)</div>
+            <div class="tw" style="max-height:260px;overflow-y:auto">
+              <table><thead><tr><th>#</th><th>학년</th><th>반</th><th>이름</th><th>학번</th><th>비밀번호</th><th>상태</th></tr></thead>
+              <tbody id="preview-student-body"></tbody></table>
+            </div>
+            <div style="display:flex;gap:8px;margin-top:10px">
+              <button class="btn b-suc" onclick="doBulkStudent()" style="flex:1;padding:11px">🎒 등록 실행</button>
+              <button class="btn b-gst" onclick="cancelPreview('student')" style="padding:11px 14px">✕ 취소</button>
+            </div>
           </div>
           <div id="bulk-student-result" style="margin-top:10px;display:none"></div>
         </div>
@@ -547,8 +581,24 @@ tbody tr:last-child td{border-bottom:none;}
               <p>JSON 백업 파일로 데이터를 복원합니다<br><b style="color:#c62828">※ 기존 데이터 덮어씌워짐</b></p>
               <input type="file" id="imp-file" accept=".json" style="display:none" onchange="importData(event)">
               <button class="btn b-warn" style="width:100%;margin-bottom:8px" onclick="document.getElementById('imp-file').click()">📂 JSON 백업 불러오기</button>
-              <button class="btn b-gst" style="width:100%" onclick="exportData('tmpl')">📄 학생등록 템플릿</button>
+              <button class="btn b-gst" style="width:100%" onclick="exportData('tmpl')">📄 학생등록 템플릿 (CSV)</button>
             </div>
+          </div>
+        </div>
+        <!-- 일괄등록 양식 다운로드 -->
+        <div class="card">
+          <div class="cttl">📥 일괄 등록 양식 다운로드</div>
+          <p style="font-size:.84em;color:#666;margin-bottom:14px;line-height:1.8">
+            아래 버튼으로 양식을 다운받아 교사·학생 정보를 입력한 뒤,<br>
+            <b style="color:#667eea">교사 관리 / 학생 계정</b> 메뉴에서 파일을 업로드하세요.
+          </p>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+            <button class="btn b-pri" style="padding:14px;font-size:.95em" onclick="downloadXLTemplate('teacher')">
+              📊 교사 등록 양식 다운로드
+            </button>
+            <button class="btn b-suc" style="padding:14px;font-size:.95em" onclick="downloadXLTemplate('student')">
+              📊 학생 등록 양식 다운로드
+            </button>
           </div>
         </div>
       </div>
@@ -577,7 +627,7 @@ tbody tr:last-child td{border-bottom:none;}
         <div class="card">
           <div class="cttl">📋 내가 부여한 기록</div>
           <div class="fb">
-            <input type="text" id="tl-kw" placeholder="🔍 학생 이름·학번" oninput="renderTLog()">
+            <input type="text" id="tl-kw" placeholder="🔍 학생 이름·학번" oninput="debounce(renderTLog,'tlog')">
             <select id="tl-cat" onchange="renderTLog()"><option value="">전체</option><option value="상점">상점</option><option value="벌점">벌점</option></select>
           </div>
           <div class="tw"><table>
@@ -619,7 +669,7 @@ tbody tr:last-child td{border-bottom:none;}
    ★ Google Apps Script 웹 앱 URL
    → Apps Script 배포 후 아래 URL을 교체하세요
 ============================================================ */
-const GAS_URL = https://script.google.com/macros/s/AKfycbzc9Rl-3sKKB58xkbiU-ekfJjU3daIYIJwMm0aGSYgj_JKFfykIRcRgfOVNOPOgFgYGIg/exec';
+const GAS_URL = 'https://script.google.com/macros/s/여기에_APPS_SCRIPT_URL_붙여넣기/exec';
 
 /* ============================================================
    ★ 로딩 오버레이
@@ -750,19 +800,27 @@ function gA(k){
   try{ return JSON.parse(JSON.stringify(c[k]||[])); }catch(e){ return []; }
 }
 function sA(k,v){
-  if(!_CACHE) _CACHE = getCacheSync() || JSON.parse(JSON.stringify(DEFAULT_DATA));
-  _CACHE[k] = v;
-  localStorage.setItem('dp_cache', JSON.stringify(_CACHE));
-  // 비동기로 GAS에 저장 (UI 블로킹 없이)
-  if(isGASReady()) saveToGAS();
+  if(!_CACHE) _CACHE=getCacheSync()||JSON.parse(JSON.stringify(DEFAULT_DATA));
+  _CACHE[k]=v;
+  buildIndex();
+  clearTimeout(_saveTimer);
+  _saveTimer=setTimeout(function(){
+    try{localStorage.setItem('dp_cache',JSON.stringify(_CACHE));}catch(e){}
+    if(isGASReady()) _bgSaveGAS();
+  },80);
 }
 function uid(){ return '_'+(Math.random()*1e9|0)+'_'+Date.now(); }
+/* 검색 디바운스 - 입력 중 과도한 렌더링 방지 */
+var _dbTimers={};
+function debounce(fn,key,ms){
+  clearTimeout(_dbTimers[key]);
+  _dbTimers[key]=setTimeout(fn, ms||250);
+}
 
-/* ── GAS 로그인 (비동기 데이터 새로고침) ── */
 async function refreshFromGAS(){
   if(!isGASReady()) return;
-  var fresh = await loadFromGAS();
-  if(fresh) _CACHE = fresh;
+  var fresh=await loadFromGAS();
+  if(fresh) _CACHE=fresh;
 }
 
 /* ── 유틸 ── */
@@ -775,11 +833,20 @@ function showErr(msg){var e=document.getElementById('errmsg');e.textContent=msg;
 function hideErr(){document.getElementById('errmsg').style.display='none';}
 function fmt(ts){var d=new Date(ts);return d.getFullYear()+'.'+String(d.getMonth()+1).padStart(2,'0')+'.'+String(d.getDate()).padStart(2,'0');}
 function fmtD(ts){var d=new Date(ts);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
+/* calcPts: Map 인덱스 사용으로 O(1) 조회 */
+var _ptsCache={};
 function calcPts(sid){
-  var R=gA('R').filter(r=>r.sid===sid),I=gA('I'),rw=0,pn=0;
-  R.forEach(r=>{var it=I.find(i=>i.id===r.iid);if(!it)return;it.points>0?rw+=it.points:pn+=it.points;});
-  return{total:rw+pn,rw,pn};
+  if(_ptsCache[sid]) return _ptsCache[sid];
+  var R=gA('R'),rw=0,pn=0;
+  for(var i=0;i<R.length;i++){
+    if(R[i].sid!==sid) continue;
+    var it=_IDX.I[R[i].iid]; if(!it) continue;
+    if(it.points>0) rw+=it.points; else pn+=it.points;
+  }
+  _ptsCache[sid]={total:rw+pn,rw,pn};
+  return _ptsCache[sid];
 }
+function clearPtsCache(){ _ptsCache={}; }
 function pc(p){return p>0?'pp':p<0?'pn':'pz';}
 function ps(p){return(p>0?'+':'')+p;}
 
@@ -833,13 +900,8 @@ async function doLogin(){
   var id=document.getElementById('inp-id').value.trim();
   var pw=document.getElementById('inp-pw').value.trim();
   if(!id||!pw){showErr('아이디와 비밀번호를 입력하세요');return;}
-
-  // GAS 연동 시 최신 데이터 먼저 로드
-  if(isGASReady()){
-    showLoading('로그인 중...');
-    await refreshFromGAS();
-    hideLoading();
-  }
+  // GAS: 로그인은 로컬 캐시로 즉시 처리, 백그라운드에서 갱신
+  if(isGASReady()) refreshFromGAS(); // 비동기, 기다리지 않음
 
   if(ROLE==='admin'){
     if(id==='admin'&&pw==='admin1234'){CU={role:'admin',name:'관리자'};enterApp();}
@@ -944,8 +1006,9 @@ function go(id){
    관리자: 대시보드
 ============================================================ */
 function renderADash(){
+  clearPtsCache();
   var S=gA('S'),R=gA('R'),T=gA('T');
-  var p=S.map(s=>calcPts(s.id).total);
+  var p=S.map(function(s){ return calcPts(s.id).total; });
   document.getElementById('adm-stat').innerHTML=`
     <div class="sc pu" data-e="👥"><span class="sc-n">${S.length}</span><div class="sc-l">전체 학생</div></div>
     <div class="sc gr" data-e="⭐"><span class="sc-n">${p.filter(v=>v>0).length}</span><div class="sc-l">상점 보유</div></div>
@@ -956,58 +1019,65 @@ function renderADash(){
 }
 
 function renderALog(){
-  var R=gA('R'),I=gA('I'),S=gA('S'),T=gA('T');
+  var R=gA('R'),T=gA('T');
   var kw=(document.getElementById('f-kw')?.value||'').toLowerCase();
   var cat=document.getElementById('f-cat')?.value||'';
   var gr=document.getElementById('f-gr')?.value||'';
   var sd=document.getElementById('f-sd')?.value||'';
   var ed=document.getElementById('f-ed')?.value||'';
-  var rows=[...R].reverse().filter(r=>{
-    var s=S.find(x=>x.id===r.sid),it=I.find(x=>x.id===r.iid);
+  // T를 Map으로
+  var TM={}; T.forEach(function(t){TM[t.id]=t;});
+  var rows=[...R].reverse().filter(function(r){
+    var s=_IDX.S[r.sid],it=_IDX.I[r.iid];
     if(!s||!it)return false;
     if(cat&&it.category!==cat)return false;
     if(gr&&String(s.grade)!==gr)return false;
     if(sd&&fmtD(r.ts)<sd)return false;
     if(ed&&fmtD(r.ts)>ed)return false;
-    if(kw){var tc=T.find(x=>x.id===r.tid);if(!(s.name.includes(kw)||s.number.includes(kw)||(tc?.name||'').includes(kw)))return false;}
+    if(kw){var tc=TM[r.tid];if(!(s.name.includes(kw)||s.number.includes(kw)||(tc?.name||'').includes(kw)))return false;}
     return true;
   });
   var tb=document.getElementById('alog-body');
   if(!rows.length){tb.innerHTML='<tr><td colspan="10" class="nd">기록 없음</td></tr>';return;}
-  tb.innerHTML=rows.map(r=>{
-    var s=S.find(x=>x.id===r.sid),it=I.find(x=>x.id===r.iid),tc=T.find(x=>x.id===r.tid);
+  var html='';
+  for(var i=0;i<rows.length;i++){
+    var r=rows[i],s=_IDX.S[r.sid],it=_IDX.I[r.iid],tc=TM[r.tid];
     var bdg=it.category==='상점'?'<span class="bdg bdg-r">상점</span>':'<span class="bdg bdg-p">벌점</span>';
-    return`<tr class="${it.points>0?'rp':'rn'}">
-      <td>${fmt(r.ts)}</td><td><b>${s.name}</b></td><td>${s.number}</td>
-      <td>${s.grade}학년 ${s.cls}반</td><td>${it.name}</td><td>${bdg}</td>
-      <td class="${pc(it.points)}">${ps(it.points)}</td><td>${r.reason||'-'}</td>
-      <td><span class="bdg bdg-t">${tc?.name||'?'}</span></td>
-      <td><button class="btn b-del bsm" onclick="askDel('R','${r.id}','이 기록을 삭제할까요?')">🗑️</button></td>
-    </tr>`;
-  }).join('');
+    html+='<tr class="'+(it.points>0?'rp':'rn')+'">'
+      +'<td>'+fmt(r.ts)+'</td><td><b>'+s.name+'</b></td><td>'+s.number+'</td>'
+      +'<td>'+s.grade+'학년 '+s.cls+'반</td><td>'+it.name+'</td><td>'+bdg+'</td>'
+      +'<td class="'+pc(it.points)+'">'+ps(it.points)+'</td><td>'+(r.reason||'-')+'</td>'
+      +'<td><span class="bdg bdg-t">'+(tc?.name||'?')+'</span></td>'
+      +'<td><button class="btn b-del bsm" onclick="askDel('R',''+r.id+'','이 기록을 삭제할까요?')">🗑️</button></td>'
+      +'</tr>';
+  }
+  tb.innerHTML=html;
 }
 
 function renderAStu(){
   var S=gA('S'),R=gA('R');
   var kw=(document.getElementById('as-kw')?.value||'').toLowerCase();
   var gr=document.getElementById('as-gr')?.value||'';
-  var list=S.filter(s=>{
+  // 학생별 기록 수 미리 집계
+  var cntMap={}; R.forEach(function(r){ cntMap[r.sid]=(cntMap[r.sid]||0)+1; });
+  var list=S.filter(function(s){
     if(gr&&String(s.grade)!==gr)return false;
     if(kw&&!s.name.toLowerCase().includes(kw)&&!s.number.includes(kw))return false;
     return true;
-  }).sort((a,b)=>a.grade-b.grade||a.cls-b.cls||a.name.localeCompare(b.name));
+  }).sort(function(a,b){ return a.grade-b.grade||a.cls-b.cls||a.name.localeCompare(b.name); });
   var tb=document.getElementById('astu-body');
   if(!list.length){tb.innerHTML='<tr><td colspan="9" class="nd">학생 없음</td></tr>';return;}
-  tb.innerHTML=list.map(s=>{
-    var p=calcPts(s.id),cnt=R.filter(r=>r.sid===s.id).length;
+  var html='';
+  for(var i=0;i<list.length;i++){
+    var s=list[i],p=calcPts(s.id),cnt=cntMap[s.id]||0;
     var st=p.total>=15?'<span style="color:#2e7d32;font-weight:700">⭐ 우수</span>':p.total<=-10?'<span style="color:#c62828;font-weight:700">⚠️ 주의</span>':'<span style="color:#777">✅ 보통</span>';
-    return`<tr class="${p.total>0?'rp':p.total<0?'rn':''}">
-      <td>${s.grade}</td><td>${s.cls}</td><td><b>${s.name}</b></td><td>${s.number}</td>
-      <td class="${pc(p.total)}">${ps(p.total)}</td>
-      <td class="pp">+${p.rw}</td><td class="pn">${p.pn}</td>
-      <td>${cnt}</td><td>${st}</td>
-    </tr>`;
-  }).join('');
+    html+='<tr class="'+(p.total>0?'rp':p.total<0?'rn':'')+'">'
+      +'<td>'+s.grade+'</td><td>'+s.cls+'</td><td><b>'+s.name+'</b></td><td>'+s.number+'</td>'
+      +'<td class="'+pc(p.total)+'">'+ps(p.total)+'</td>'
+      +'<td class="pp">+'+p.rw+'</td><td class="pn">'+p.pn+'</td>'
+      +'<td>'+cnt+'</td><td>'+st+'</td></tr>';
+  }
+  tb.innerHTML=html;
 }
 
 /* ── 비밀번호 관리 ── */
@@ -1259,6 +1329,7 @@ function submitAward(){
   if(!selItem){toast('항목을 선택하세요','err');return;}
   var R=gA('R');
   R.push({id:uid(),sid,iid:selItem,tid:CU.tid,reason:rsn,ts:Date.now()});
+  clearPtsCache();
   sA('R',R);
   var s=gA('S').find(s=>s.id===sid),it=gA('I').find(i=>i.id===selItem);
   toast('✅ '+s.name+' → 「'+it.name+'」 '+ps(it.points)+'점 부여 완료');
@@ -1329,106 +1400,194 @@ var _dt='',_di='';
 function askDel(t,id,msg){_dt=t;_di=id;document.getElementById('modal-msg').textContent=msg;document.getElementById('modal').classList.add('show');}
 function closeModal(){document.getElementById('modal').classList.remove('show');}
 function execDel(){
-  if(_dt==='R'){sA('R',gA('R').filter(r=>r.id!==_di));toast('기록 삭제됨','inf');renderADash();}
-  else if(_dt==='T'){sA('T',gA('T').filter(t=>t.id!==_di));toast('교사 삭제됨','inf');renderATch();}
-  else if(_dt==='S'){sA('S',gA('S').filter(s=>s.id!==_di));sA('R',gA('R').filter(r=>r.sid!==_di));toast('학생 삭제됨','inf');renderAAcc();}
-  else if(_dt==='I'){sA('I',gA('I').filter(i=>i.id!==_di));toast('항목 삭제됨','inf');renderAItem();}
+  clearPtsCache();
+  if(_dt==='R'){sA('R',gA('R').filter(function(r){return r.id!==_di;}));toast('기록 삭제됨','inf');renderADash();}
+  else if(_dt==='T'){sA('T',gA('T').filter(function(t){return t.id!==_di;}));toast('교사 삭제됨','inf');renderATch();}
+  else if(_dt==='S'){sA('S',gA('S').filter(function(s){return s.id!==_di;}));sA('R',gA('R').filter(function(r){return r.sid!==_di;}));toast('학생 삭제됨','inf');renderAAcc();}
+  else if(_dt==='I'){sA('I',gA('I').filter(function(i){return i.id!==_di;}));toast('항목 삭제됨','inf');renderAItem();}
   closeModal();
 }
 document.getElementById('modal').addEventListener('click',e=>{if(e.target===document.getElementById('modal'))closeModal();});
 
 /* ============================================================
-   ★ 교사 일괄 등록
+   ★ 엑셀 파싱 공통
+============================================================ */
+var _xlTeacherRows = [];
+var _xlStudentRows = [];
+
+function handleXLDrop(e, type){
+  e.preventDefault();
+  var zone = document.getElementById('drop-'+type);
+  zone.style.borderColor = type==='teacher'?'#b0b8f0':'#a5d6a7';
+  zone.style.background   = type==='teacher'?'#f5f6ff':'#f2fcf3';
+  var file = e.dataTransfer.files[0];
+  if(!file) return;
+  parseXLFile(file, type);
+}
+function readXLTeacher(inp){ if(inp.files[0]) parseXLFile(inp.files[0],'teacher'); inp.value=''; }
+function readXLStudent(inp){ if(inp.files[0]) parseXLFile(inp.files[0],'student'); inp.value=''; }
+
+function parseXLFile(file, type){
+  var reader = new FileReader();
+  reader.onload = function(e){
+    try {
+      var data = new Uint8Array(e.target.result);
+      var wb   = XLSX.read(data, {type:'array'});
+
+      // 시트 찾기: 교사_일괄등록 or 학생_일괄등록 우선, 없으면 첫 시트
+      var targetName = type==='teacher' ? '교사_일괄등록' : '학생_일괄등록';
+      var sheetName  = wb.SheetNames.includes(targetName) ? targetName : wb.SheetNames[0];
+      var ws         = wb.Sheets[sheetName];
+      var rows       = XLSX.utils.sheet_to_json(ws, {header:1, defval:''});
+
+      // 헤더행(비어있거나 '*' 포함 텍스트) 건너뛰기
+      var dataRows = rows.filter(function(r){
+        var first = String(r[0]||'').trim();
+        return first && !first.includes('*') && !first.includes('이름') &&
+               !first.includes('학년') && !first.includes('STEP') && !first.includes('📌');
+      });
+
+      if(type==='teacher') { _xlTeacherRows = dataRows; showTeacherPreview(dataRows); }
+      else                 { _xlStudentRows = dataRows; showStudentPreview(dataRows); }
+    } catch(err){
+      toast('파일 읽기 오류: '+err.message,'err');
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+function showTeacherPreview(rows){
+  var T = gA('T');
+  var tbody = document.getElementById('preview-teacher-body');
+  tbody.innerHTML = rows.map(function(r, i){
+    var name=String(r[0]||'').trim(), lid=String(r[1]||'').trim(),
+        pw=String(r[2]||'').trim(), assign=String(r[3]||'').trim();
+    var status, cls;
+    if(!name||!lid||!pw){ status='❌ 필수항목 누락'; cls='rn'; }
+    else if(T.find(t=>t.loginId===lid)){ status='⏭️ 중복'; cls=''; }
+    else { status='✅ 등록 가능'; cls='rp'; }
+    return '<tr class="'+cls+'"><td>'+(i+1)+'</td><td>'+name+'</td><td>'+lid+'</td><td>'+pw+'</td><td>'+(assign||'-')+'</td><td>'+status+'</td></tr>';
+  }).join('');
+  document.getElementById('preview-teacher').style.display = 'block';
+  document.getElementById('bulk-teacher-result').style.display = 'none';
+}
+
+function showStudentPreview(rows){
+  var S = gA('S');
+  var tbody = document.getElementById('preview-student-body');
+  tbody.innerHTML = rows.map(function(r, i){
+    var grade=String(r[0]||'').trim(), cls2=String(r[1]||'').trim(),
+        name=String(r[2]||'').trim(), num=String(r[3]||'').trim(), pw=String(r[4]||'').trim();
+    var status, cls;
+    if(!grade||!cls2||!name||!num||!pw){ status='❌ 필수항목 누락'; cls='rn'; }
+    else if(S.find(s=>s.number===num)){ status='⏭️ 중복'; cls=''; }
+    else { status='✅ 등록 가능'; cls='rp'; }
+    return '<tr class="'+cls+'"><td>'+(i+1)+'</td><td>'+grade+'</td><td>'+cls2+'</td><td>'+name+'</td><td>'+num+'</td><td>'+pw+'</td><td>'+status+'</td></tr>';
+  }).join('');
+  document.getElementById('preview-student').style.display = 'block';
+  document.getElementById('bulk-student-result').style.display = 'none';
+}
+
+function cancelPreview(type){
+  document.getElementById('preview-'+type).style.display = 'none';
+  if(type==='teacher') _xlTeacherRows=[];
+  else _xlStudentRows=[];
+}
+
+/* ============================================================
+   ★ 교사 일괄 등록 (엑셀 기반)
 ============================================================ */
 function doBulkTeacher(){
-  var raw = document.getElementById('bulk-teacher').value.trim();
-  if(!raw){ toast('등록할 교사 정보를 입력하세요','err'); return; }
-  var lines = raw.split('\n').map(l=>l.trim()).filter(l=>l);
+  var rows = _xlTeacherRows;
+  if(!rows.length){ toast('먼저 엑셀 파일을 업로드하세요','err'); return; }
   var T = gA('T');
   var ok=[], skip=[], err=[];
 
-  lines.forEach(function(line, idx){
-    var parts = line.split(',').map(s=>s.trim());
-    var name=parts[0], loginId=parts[1], pw=parts[2], assign=parts[3]||'';
-    if(!name||!loginId||!pw){
-      err.push((idx+1)+'행: 이름·아이디·비밀번호 필수');
-      return;
-    }
-    if(T.find(t=>t.loginId===loginId)){
-      skip.push(name+'('+loginId+') - 이미 존재');
-      return;
-    }
-    var newT={id:uid(),name,loginId,pw,assign};
-    T.push(newT);
+  rows.forEach(function(r, idx){
+    var name=String(r[0]||'').trim(), loginId=String(r[1]||'').trim(),
+        pw=String(r[2]||'').trim(), assign=String(r[3]||'').trim();
+    if(!name||!loginId||!pw){ err.push((idx+1)+'행: 필수항목 누락'); return; }
+    if(T.find(t=>t.loginId===loginId)){ skip.push(name+'('+loginId+')'); return; }
+    T.push({id:uid(),name,loginId,pw,assign});
     ok.push(name);
   });
 
   sA('T',T);
-
   var res=[];
-  if(ok.length)   res.push('<span style="color:#2e7d32;font-weight:700">✅ 등록: '+ok.join(', ')+'</span>');
-  if(skip.length) res.push('<span style="color:#fb8c00;font-weight:700">⏭️ 중복 건너뜀: '+skip.join(' / ')+'</span>');
+  if(ok.length)   res.push('<span style="color:#2e7d32;font-weight:700">✅ 등록 완료: '+ok.length+'명 ('+ok.join(', ')+')</span>');
+  if(skip.length) res.push('<span style="color:#fb8c00;font-weight:700">⏭️ 중복 건너뜀: '+skip.join(', ')+'</span>');
   if(err.length)  res.push('<span style="color:#c62828;font-weight:700">❌ 오류: '+err.join(' / ')+'</span>');
-
   var el=document.getElementById('bulk-teacher-result');
   el.innerHTML=res.join('<br>');
-  el.style.cssText='display:block;background:#f8f9fa;border:1px solid #e0e0e0;border-radius:8px;padding:12px 14px;font-size:.84em;line-height:2';
-
-  if(ok.length){
-    toast('✅ 교사 '+ok.length+'명 등록 완료');
-    document.getElementById('bulk-teacher').value='';
-    renderATch();
-  } else {
-    toast('등록된 교사가 없습니다','err');
-  }
+  el.style.cssText='display:block;background:#f8f9fa;border:1px solid #e0e0e0;border-radius:8px;padding:12px 14px;font-size:.85em;line-height:2.1';
+  document.getElementById('preview-teacher').style.display='none';
+  _xlTeacherRows=[];
+  if(ok.length){ toast('✅ 교사 '+ok.length+'명 등록 완료'); renderATch(); }
+  else toast('등록된 교사가 없습니다','err');
 }
 
 /* ============================================================
-   ★ 학생 일괄 등록
+   ★ 학생 일괄 등록 (엑셀 기반)
 ============================================================ */
 function doBulkStudent(){
-  var raw = document.getElementById('bulk-student').value.trim();
-  if(!raw){ toast('등록할 학생 정보를 입력하세요','err'); return; }
-  var lines = raw.split('\n').map(l=>l.trim()).filter(l=>l);
+  var rows = _xlStudentRows;
+  if(!rows.length){ toast('먼저 엑셀 파일을 업로드하세요','err'); return; }
   var S = gA('S');
   var ok=[], skip=[], err=[];
 
-  lines.forEach(function(line, idx){
-    var parts = line.split(',').map(s=>s.trim());
-    var grade=parseInt(parts[0]), cls=parseInt(parts[1]), name=parts[2], number=parts[3], pw=parts[4];
-    if(!grade||!cls||!name||!number||!pw){
-      err.push((idx+1)+'행: 학년,반,이름,학번,비밀번호 모두 필요');
-      return;
-    }
-    if(isNaN(grade)||isNaN(cls)){
-      err.push((idx+1)+'행: 학년·반은 숫자여야 합니다');
-      return;
-    }
-    if(S.find(s=>s.number===number)){
-      skip.push(name+'('+number+') - 이미 존재');
-      return;
-    }
+  rows.forEach(function(r, idx){
+    var grade=parseInt(r[0]), cls=parseInt(r[1]),
+        name=String(r[2]||'').trim(), number=String(r[3]||'').trim(), pw=String(r[4]||'').trim();
+    if(!name||!number||!pw||isNaN(grade)||isNaN(cls)){ err.push((idx+1)+'행: 형식 오류'); return; }
+    if(S.find(s=>s.number===number)){ skip.push(name+'('+number+')'); return; }
     S.push({id:uid(),name,number,pw,grade,cls});
     ok.push(name);
   });
 
   sA('S',S);
-
   var res=[];
-  if(ok.length)   res.push('<span style="color:#2e7d32;font-weight:700">✅ 등록: '+ok.join(', ')+'</span>');
-  if(skip.length) res.push('<span style="color:#fb8c00;font-weight:700">⏭️ 중복 건너뜀: '+skip.join(' / ')+'</span>');
+  if(ok.length)   res.push('<span style="color:#2e7d32;font-weight:700">✅ 등록 완료: '+ok.length+'명 ('+ok.slice(0,8).join(', ')+(ok.length>8?'…':'')+')</span>');
+  if(skip.length) res.push('<span style="color:#fb8c00;font-weight:700">⏭️ 중복 건너뜀: '+skip.join(', ')+'</span>');
   if(err.length)  res.push('<span style="color:#c62828;font-weight:700">❌ 오류: '+err.join(' / ')+'</span>');
-
   var el=document.getElementById('bulk-student-result');
   el.innerHTML=res.join('<br>');
-  el.style.cssText='display:block;background:#f8f9fa;border:1px solid #e0e0e0;border-radius:8px;padding:12px 14px;font-size:.84em;line-height:2';
+  el.style.cssText='display:block;background:#f8f9fa;border:1px solid #e0e0e0;border-radius:8px;padding:12px 14px;font-size:.85em;line-height:2.1';
+  document.getElementById('preview-student').style.display='none';
+  _xlStudentRows=[];
+  if(ok.length){ toast('✅ 학생 '+ok.length+'명 등록 완료'); renderAAcc(); }
+  else toast('등록된 학생이 없습니다','err');
+}
 
-  if(ok.length){
-    toast('✅ 학생 '+ok.length+'명 등록 완료');
-    document.getElementById('bulk-student').value='';
-    renderAAcc();
+/* ============================================================
+   ★ 엑셀 양식 다운로드 (SheetJS로 생성)
+============================================================ */
+function downloadXLTemplate(type){
+  var wb = XLSX.utils.book_new();
+  if(type==='teacher'){
+    var data = [
+      ['이름 *','아이디(로그인) *','비밀번호 *','담당 학급 (선택)'],
+      ['김수민','teacher01','1234','1학년 1반'],
+      ['이지현','teacher02','1234','2학년 3반'],
+      ['박철호','teacher03','1234','3학년 2반'],
+    ];
+    var ws = XLSX.utils.aoa_to_sheet(data);
+    ws['!cols']=[{wch:14},{wch:20},{wch:14},{wch:20}];
+    XLSX.utils.book_append_sheet(wb,ws,'교사_일괄등록');
+    XLSX.writeFile(wb,'교사_일괄등록_양식.xlsx');
+    toast('✅ 교사 양식 다운로드 완료');
   } else {
-    toast('등록된 학생이 없습니다','err');
+    var data = [
+      ['학년 *','반 *','이름 *','학번 *','비밀번호 *'],
+      [1,1,'홍길동','10101','1234'],
+      [1,1,'김철수','10102','1234'],
+      [1,2,'이영희','10201','1234'],
+      [2,1,'박지민','20101','1234'],
+    ];
+    var ws = XLSX.utils.aoa_to_sheet(data);
+    ws['!cols']=[{wch:8},{wch:8},{wch:14},{wch:14},{wch:14}];
+    XLSX.utils.book_append_sheet(wb,ws,'학생_일괄등록');
+    XLSX.writeFile(wb,'학생_일괄등록_양식.xlsx');
+    toast('✅ 학생 양식 다운로드 완료');
   }
 }
 
